@@ -323,6 +323,9 @@ class ControlPanel {
         $('#insta-kill').change(function() {
             Hyperparams.instaKill = this.checked;
         });
+        $('#kin-harm-immunity').change(function() {
+            Hyperparams.kinHarmImmunity = this.checked;
+        });
         $('#look-range').change(function() {
             Hyperparams.lookRange = $('#look-range').val();
         });
@@ -429,6 +432,7 @@ class ControlPanel {
         $('#org-limit').val(Hyperparams.maxOrganisms);
         $('#look-range').val(Hyperparams.lookRange);
         $('#see-through-self').prop('checked', Hyperparams.seeThroughSelf);
+        $('#kin-harm-immunity').prop('checked', Hyperparams.kinHarmImmunity);
         $('#global-mutation').val(Hyperparams.globalMutability);
 
         if (!Hyperparams.useGlobalMutability) {

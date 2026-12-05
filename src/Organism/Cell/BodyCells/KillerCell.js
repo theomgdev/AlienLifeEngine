@@ -27,12 +27,36 @@ class KillerCell extends BodyCell{
     killNeighbor(n_cell) {
         if(n_cell == null || n_cell.owner == null || n_cell.owner == this.org || !n_cell.owner.living || n_cell.state == CellStates.armor) 
             return;
+        if (Hyperparams.kinHarmImmunity && isKin(this.org, n_cell.owner))
+            return;
         var is_hit = n_cell.state == CellStates.killer; // has to be calculated before death
         n_cell.owner.harm();
         if (Hyperparams.instaKill && is_hit) {
             this.org.harm();
         }
     }
+}
+
+/**
+ * Are these two organisms the same species?
+ *
+ * Compared by the species object, which is the engine's own answer to that
+ * question: a child inherits its parent's species and only gets a new one when a
+ * mutation actually changes its anatomy, so kinship here means exactly "no
+ * anatomical divergence since our common ancestor". That makes speciation the
+ * event that splits a family -- the moment a lineage's body changes, it can be
+ * attacked by the relatives it just left, which is what keeps the immunity from
+ * freezing the whole world into one untouchable family.
+ *
+ * Both organisms must actually have a species. A missing species is unknown
+ * ancestry, not shared ancestry, and treating two unknowns as kin would make
+ * organisms placed by hand in the editor immune to each other for no reason the
+ * simulation can justify.
+ */
+function isKin(a, b) {
+    const sa = a.species;
+    if (!sa) return false;
+    return sa === b.species;
 }
 
 module.exports = KillerCell;

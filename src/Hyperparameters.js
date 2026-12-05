@@ -32,6 +32,24 @@ const Hyperparams = {
 
         this.instaKill = false;
 
+        // Members of the same species cannot harm each other. Without it a
+        // killer cell is indiscriminate, so a lineage that evolves one cannot
+        // also evolve to crowd together -- its own offspring are born inside its
+        // kill radius, and grouping is selected against by the lineage's own
+        // weapon. The immunity makes a pack possible: a killer species can mass
+        // without eating itself, which is the precondition for any hive
+        // behaviour the collective field might coordinate.
+        //
+        // Kinship is the species object, so speciation is what severs it: the
+        // first anatomical mutation makes a creature fair game to the family it
+        // came from. That keeps the world from collapsing into one immune blob
+        // and leaves predation intact everywhere it matters.
+        //
+        // An evolution setting rather than a constant, because switching it off
+        // is a real experiment: it is the control that shows what the immunity
+        // is responsible for.
+        this.kinHarmImmunity = true;
+
         this.lookRange = 20;
         // Eyes see through their own body by default. Blocking self-sight walls a
         // mutation in as soon as a cell lands in front of an eye, which penalises
