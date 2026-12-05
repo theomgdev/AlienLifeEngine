@@ -580,6 +580,49 @@ check('MAX_EYES leaves room for valence + proximity pairs',
         Number.isFinite(cDeg) && Number.isFinite(rDeg), `${cDeg}, ${rDeg}`);
 }
 
+// --- the seed ancestor can eat what it grows -----------------------------
+// The founding body is a producer at the centre with a mouth on each diagonal.
+// What makes it work is a lattice fact, not a preference: edibleNeighbors and
+// growableNeighbors are orthogonal-only, so a centre producer's four growth
+// squares are exactly the four squares its diagonal mouths can reach. Move the
+// producer off-centre (or widen the body between them) and the colony starts
+// feeding the open map instead of itself, which is what killed every lineage
+// in a walled pen. Checked as reachability rather than as a fixed cell list, so
+// the check still means something if the neighbour sets ever change.
+{
+    const key = (c, r) => c + ',' + r;
+    const cells = [[CellStates.producer, 0, 0], [CellStates.mouth, 1, 1], [CellStates.mouth, -1, -1]];
+    const occupied = new Set(cells.map(([, c, r]) => key(c, r)));
+
+    const growth = new Set();
+    for (const [state, pc, pr] of cells) {
+        if (state !== CellStates.producer) continue;
+        for (const [dc, dr] of Hyperparams.growableNeighbors) {
+            const c = pc + dc, r = pr + dr;
+            if (!occupied.has(key(c, r))) growth.add(key(c, r));
+        }
+    }
+    const reach = new Set();
+    for (const [state, mc, mr] of cells) {
+        if (state !== CellStates.mouth) continue;
+        for (const [dc, dr] of Hyperparams.edibleNeighbors) reach.add(key(mc + dc, mr + dr));
+    }
+    const unreachable = [...growth].filter((s) => !reach.has(s));
+    check('the seed ancestor can reach every square it can grow food in',
+        growth.size > 0 && unreachable.length === 0,
+        `${growth.size - unreachable.length}/${growth.size} reachable`);
+
+    // And the world actually builds that body, so the property above is not
+    // describing a layout the engine stopped using.
+    const WorldEnvironment = r('src/Environments/WorldEnvironment');
+    const built = WorldEnvironment.prototype.OriginOfLife.toString();
+    const wants = [/addDefaultCell\(\s*CellStates\.producer\s*,\s*0\s*,\s*0\s*\)/,
+                   /addDefaultCell\(\s*CellStates\.mouth\s*,\s*1\s*,\s*1\s*\)/,
+                   /addDefaultCell\(\s*CellStates\.mouth\s*,\s*-1\s*,\s*-1\s*\)/];
+    check('OriginOfLife seeds the producer-centred ancestor',
+        wants.every((re) => re.test(built)));
+}
+
 console.log('');
 if (failures) {
     console.log(`${failures} invariant(s) failed`);
