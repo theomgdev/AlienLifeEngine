@@ -29,6 +29,13 @@ const RNG = {
         this._seed = value >>> 0;
         this._state = this._seed;
         this._calls = 0;
+        // The Box-Muller spare is part of the generator's state, so a reseed has
+        // to drop it. Left behind, the next run's first gauss() returns a value
+        // drawn from the PREVIOUS seed's stream and every draw after it is
+        // shifted by one -- which made two same-seed runs in one process diverge
+        // while one-run-per-process stayed reproducible.
+        // Measured in Research/harness/perf/rng_reseed.js
+        this._spare = null;
         return this._seed;
     },
 
@@ -36,11 +43,16 @@ const RNG = {
     getCallCount() { return this._calls; },
 
     // Snapshot/restore for deterministic save-load and replay.
-    getState() { return { state: this._state, seed: this._seed, calls: this._calls }; },
+    getState() { return { state: this._state, seed: this._seed, calls: this._calls,
+                          spare: this._spare }; },
     setState(s) {
         this._state = s.state >>> 0;
         this._seed = s.seed >>> 0;
         this._calls = s.calls || 0;
+        // Carried for the same reason seed() clears it: without the spare, a
+        // restored state produces a different gaussian stream than the one that
+        // was snapshotted. An older snapshot has no spare, which reads as empty.
+        this._spare = s.spare === undefined ? null : s.spare;
     },
 
     // Uniform [0, 1)
