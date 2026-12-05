@@ -7,6 +7,12 @@
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
 [![follows Keel](https://img.shields.io/badge/follows-Keel-1f6feb)](https://github.com/theomgdev/keel)
 
+![1441 organisms across 119 species, with the hive-mind overlay colouring each region by the collective channel it thinks on](docs/img/hero.png)
+
+<sub>One real world, mid-run: 1441 organisms, 119 species, 19 of 21 collective
+channels occupied. The glowing blocks are the hive mind itself — each colour is a
+channel, and lineages standing in one are deaf to every other.</sub>
+
 A world where every organism that can see thinks with an evolved neural brain —
 and half of that mind is not its own.
 
@@ -38,6 +44,41 @@ Two details that make it work rather than collapse:
 - **Renormalised state.** A recurrent loop under unbounded mutation either
   saturates or fades to nothing. Normalising the state each timestep, with an
   inheritable gain, keeps a brain functional however far its weights drift.
+
+### 21 channels, and a mind picks its own
+
+![The same world with the hive-mind overlay on: adjacent regions sit on different collective channels, each drawn in its own hue](docs/img/hive-overlay.png)
+
+The shared substrate is not one room. It is 21, and each brain chooses which one
+it lives in from a readout of its own evolved weights — so two creatures standing
+in the same place can be completely deaf to each other, or can deliberately
+share.
+
+That turns the collective into a decision instead of a fact of life. A lineage
+can retreat onto a quiet channel to escape a crowded one. A species can converge
+on a frequency its competitors never listen to. A predator can tune to the
+channel its prey broadcasts on. None of that is written anywhere in the engine;
+all of it is reachable by mutating one row of weights.
+
+The channel is quantised, and that is what makes it heritable — a continuous
+value would drift with every weight nudge and never settle, while rounding makes
+each channel a basin a lineage can actually hold. Measured across seeds on a
+400×400 world: 19 of 21 channels occupied, and species concentrate on channels
+well past chance.
+
+### Kin do not kill kin
+
+A killer cell used to harm anything it touched, which quietly made herding
+impossible for exactly the lineages best equipped to defend a herd. Offspring are
+born adjacent to the parent, inside its own kill radius, so a species that
+evolved a weapon was killing its own children by standing near them — crowding
+was selected against by the creature's own anatomy.
+
+Same species can no longer harm each other, and speciation is what severs the
+bond: the first body mutation makes a creature fair game to the family it just
+left. Armed species pack roughly 40% tighter than a density-matched null, and
+twice as many of them survive at all. It stays a toggle, because switching it off
+is the experiment that shows what it was responsible for.
 
 ## Sight is movement
 
