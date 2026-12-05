@@ -7,13 +7,15 @@
 // only the closest observation ever won. Here every eye contributes its own
 // channels and the body's internal state is perceivable too.
 //
-// Channel layout (default 12 channels):
+// Channel layout (default 14 channels):
 //   0..3   per-eye threat/food valence   (what the eye sees, signed)
 //   4..7   per-eye proximity             (1 = touching, 0 = nothing in range)
 //   8      hunger        food_collected / foodNeeded()   -> 0..1
 //   9      integrity     1 - damage / maxHealth()        -> 0..1
 //   10     age           lifetime / lifespan()           -> 0..1
 //   11     random drive  stochastic noise in [-1, 1]     -> spontaneous exploration
+//   12     own column    position across the world       -> -1 left edge, +1 right
+//   13     own row       position down the world         -> -1 top edge, +1 bottom
 //
 // Valence is a hand-set prior on cell types, NOT a decision: it tells the brain
 // *what* is there in one number, and the evolved weights decide what to do about it.
@@ -23,13 +25,22 @@
 // One exception is load-bearing: when seeThroughSelf is off, an eye staring into
 // its own body reports a mild negative instead of nothing, so an occluded eye is
 // a perceivable handicap and body geometry comes under selection.
+//
+// Position is absolute and world-normalised rather than a distance to the nearest
+// edge, because the point of it is agreement between separate minds. Two members
+// of a species standing in different places read different values from an
+// absolute frame, so a heading they both compute from it points at the same
+// region of the world -- a rendezvous. Edge distance cannot do that: it is
+// symmetric, so four opposite corners are indistinguishable and any shared
+// target it implies is four targets at once. The grid does not wrap, so the
+// frame has real fixed ends and the centre is genuinely 0.
 
 const CellStates = require('../Cell/CellStates');
 const Hyperparams = require('../../Hyperparameters');
 const RNG = require('../../Utils/RNG');
 
 const MAX_EYES = 4;
-const CHANNELS = 12;
+const CHANNELS = 14;
 
 // cell type -> valence prior
 const VALENCE = {
@@ -109,6 +120,18 @@ const SensoryVector = {
         // deadlocks or symmetries, or produce randomized patrol paths without
         // needing external stimulus. If Win evolves to 0, it is ignored.
         v[11] = RNG.random() * 2 - 1;
+
+        // Where the body is, in a frame every mind shares. Scaled to [-1, 1]
+        // across the world rather than given in cells, so the same weights mean
+        // the same place on any grid size -- a lineage carrying an evolved
+        // preference for the north-west keeps it when the world is resized, and
+        // a saved brain stays meaningful in a world that is not the one it
+        // evolved in.
+        const grid = org.env && org.env.grid_map;
+        if (grid && grid.cols > 1 && grid.rows > 1) {
+            v[12] = (org.c / (grid.cols - 1)) * 2 - 1;
+            v[13] = (org.r / (grid.rows - 1)) * 2 - 1;
+        }
 
         return v;
     },

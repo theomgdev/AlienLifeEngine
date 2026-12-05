@@ -471,6 +471,115 @@ check('MAX_EYES leaves room for valence + proximity pairs',
         `own ${heard.toFixed(4)}, neighbour ${overheard.toFixed(4)}`);
 }
 
+// --- kin harm immunity ---------------------------------------------------
+// The gate sits inside the killer cell's inner loop, so a mistake here is
+// silent in both directions: too strict and predation stops existing, too loose
+// and a species eats itself while the setting claims otherwise.
+{
+    const KillerCell = r('src/Organism/Cell/BodyCells/KillerCell');
+    const Species = r('src/Stats/Species');
+    const CellStates = r('src/Organism/Cell/CellStates');
+
+    // Two bodies, and a victim cell for the killer to reach for. Harm is
+    // observed through damage rather than through the gate's own return value,
+    // so the check measures the effect and not the implementation.
+    const makeOrg = (species) => ({
+        species, living: true, damage: 0, anatomy: { cells: [] },
+        harm() { this.damage++; },
+        maxHealth: () => 99,
+    });
+
+    const sp = new Species(null, null, 0);
+    const other = new Species(null, null, 0);
+    const attacker = makeOrg(sp);
+    const killer = Object.create(KillerCell.prototype);
+    killer.org = attacker;
+
+    const victimCell = (owner) => ({ owner, state: CellStates.mouth });
+
+    const saved = Hyperparams.kinHarmImmunity;
+
+    Hyperparams.kinHarmImmunity = true;
+    const kin = makeOrg(sp);
+    killer.killNeighbor(victimCell(kin));
+    check('immunity on: kin take no damage', kin.damage === 0, `damage=${kin.damage}`);
+
+    const stranger = makeOrg(other);
+    killer.killNeighbor(victimCell(stranger));
+    check('immunity on: a different species is still prey',
+        stranger.damage === 1, `damage=${stranger.damage}`);
+
+    // Unknown ancestry is not shared ancestry. Two organisms with no species --
+    // hand-placed in the editor -- must not be immune to each other, or dropping
+    // two killers next to each other would quietly do nothing.
+    const nobody = makeOrg(null);
+    const nobodyElse = makeOrg(null);
+    const orphanKiller = Object.create(KillerCell.prototype);
+    orphanKiller.org = nobody;
+    orphanKiller.killNeighbor(victimCell(nobodyElse));
+    check('immunity on: a missing species is not kinship',
+        nobodyElse.damage === 1, `damage=${nobodyElse.damage}`);
+
+    Hyperparams.kinHarmImmunity = false;
+    const kinUnprotected = makeOrg(sp);
+    killer.killNeighbor(victimCell(kinUnprotected));
+    check('immunity off: kin are harmed like anything else',
+        kinUnprotected.damage === 1, `damage=${kinUnprotected.damage}`);
+
+    Hyperparams.kinHarmImmunity = saved;
+}
+
+// --- self-position sense -------------------------------------------------
+// Position is what lets two members of one lineage, carrying identical weights,
+// behave differently because they are standing in different places. If it were
+// constant, or not shared between them, it could not coordinate anything.
+{
+    const SensoryVector = r('src/Organism/Perception/SensoryVector');
+    const COL = 12, ROW = 13;
+
+    const at = (c, r_, cols = 101, rows = 101) => {
+        const org = {
+            c, r: r_, observations: [], food_collected: 0, damage: 0, lifetime: 0,
+            anatomy: { cells: [] },
+            foodNeeded: () => 10, maxHealth: () => 10, lifespan: () => 100,
+            env: { grid_map: { cols, rows } },
+        };
+        // The buffer is reused between calls, so read the channels out now.
+        const v = SensoryVector.build(org, []);
+        return [v[COL], v[ROW]];
+    };
+
+    const [c0, r0] = at(0, 0);
+    const [cm, rm] = at(50, 50);
+    const [c1, r1] = at(100, 100);
+    check('position spans -1 to +1 across the world',
+        Math.abs(c0 + 1) < 1e-6 && Math.abs(r0 + 1) < 1e-6
+        && Math.abs(c1 - 1) < 1e-6 && Math.abs(r1 - 1) < 1e-6,
+        `corners ${c0.toFixed(2)},${r0.toFixed(2)} to ${c1.toFixed(2)},${r1.toFixed(2)}`);
+    check('the middle of the world reads as zero',
+        Math.abs(cm) < 1e-6 && Math.abs(rm) < 1e-6,
+        `centre ${cm.toFixed(3)},${rm.toFixed(3)}`);
+
+    // Scale independence is what makes an evolved place-preference survive a
+    // resize, and makes a saved brain mean the same thing in a different world.
+    const [cSmall] = at(25, 0, 101, 101);
+    const [cBig] = at(250, 0, 1001, 1001);
+    check('the same relative place reads the same at any grid size',
+        Math.abs(cSmall - cBig) < 1e-6,
+        `${cSmall.toFixed(4)} vs ${cBig.toFixed(4)}`);
+
+    // Column and row must not be the same number, or the pair collapses to one
+    // diagonal channel and half the plane becomes invisible.
+    const [cx, ry] = at(10, 90);
+    check('column and row are independent channels',
+        Math.abs(cx - ry) > 0.5, `col ${cx.toFixed(3)}, row ${ry.toFixed(3)}`);
+
+    // A degenerate world must not divide by zero and poison every brain.
+    const [cDeg, rDeg] = at(0, 0, 1, 1);
+    check('a one-cell world yields finite position',
+        Number.isFinite(cDeg) && Number.isFinite(rDeg), `${cDeg}, ${rDeg}`);
+}
+
 console.log('');
 if (failures) {
     console.log(`${failures} invariant(s) failed`);
