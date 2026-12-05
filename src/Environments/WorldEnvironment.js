@@ -16,6 +16,10 @@ const RandomOrganismGenerator = require('../Organism/RandomOrganismGenerator');
 const RNG = require("../Utils/RNG");
 const Chronicle = require("../Narrative/Chronicle");
 
+// Deaths per tick above which removeOrganisms() compacts in one walk instead of
+// splicing each index. Measured crossover, see removeOrganisms().
+const COMPACT_REMOVAL_THRESHOLD = 32;
+
 class WorldEnvironment extends Environment{
     constructor(cell_size) {
         super();
@@ -65,8 +69,14 @@ class WorldEnvironment extends Environment{
 
     update() {
         var to_remove = [];
-        for (var i in this.organisms) {
-            var org = this.organisms[i];
+        // Indexed rather than for-in: for-in over an array materialises string
+        // keys and walks the prototype chain, which V8 cannot compile to a
+        // counted loop. Measured 18-28x slower at 2k-20k organisms on the outer
+        // loop of every tick, and it also pushed STRINGS into to_remove.
+        // See Research/harness/perf/list_churn.js
+        const orgs = this.organisms;
+        for (let i = 0, n = orgs.length; i < n; i++) {
+            const org = orgs[i];
             if (!org.living || !org.update()) {
                 to_remove.push(i);
             }
@@ -114,11 +124,36 @@ class WorldEnvironment extends Environment{
         this.renderer.renderFullGrid(this.grid_map.grid);
     }
 
+    /**
+     * Drop the organisms at `org_indeces`, which must be ascending.
+     *
+     * Two paths, because the right algorithm depends on how many are dying.
+     * splice() moves its tail with native memmove, so a single removal beats any
+     * JS loop; k splices repeat that memmove k times and go quadratic, which is
+     * exactly what a famine does -- measured 3.4 ms for 6000 deaths out of 20000
+     * against 59 us for one compacting walk. The crossover sits at ~32 deaths and
+     * barely moves with population, so it is a constant rather than a share.
+     * See Research/harness/perf/list_churn.js
+     */
     removeOrganisms(org_indeces) {
         let start_pop = this.organisms.length;
-        for (var i of org_indeces.reverse()){
-            this.total_mutability -= this.organisms[i].mutability;
-            this.organisms.splice(i, 1);
+        const k = org_indeces.length;
+        if (k > 0) {
+            const orgs = this.organisms;
+            for (let j = 0; j < k; j++) this.total_mutability -= orgs[org_indeces[j]].mutability;
+            if (k < COMPACT_REMOVAL_THRESHOLD) {
+                for (let j = k - 1; j >= 0; j--) orgs.splice(org_indeces[j], 1);
+            } else {
+                // One walk: survivors slide down over the gaps, each moved once.
+                // Everything before the first death is already in place.
+                let w = org_indeces[0];
+                let j = 0;
+                for (let r = w, n = orgs.length; r < n; r++) {
+                    if (j < k && org_indeces[j] === r) { j++; continue; }
+                    orgs[w++] = orgs[r];
+                }
+                orgs.length = w;
+            }
         }
         if (this.organisms.length === 0 && start_pop > 0) {
             // Record the extinction BEFORE anything restarts the world: reset()
@@ -269,10 +304,9 @@ class WorldEnvironment extends Environment{
     
     clearDeadOrganisms() {
         let to_remove = [];
-        for (let i in this.organisms) {
-            let org = this.organisms[i];
-            if (!org.living)
-                to_remove.push(i);
+        const orgs = this.organisms;
+        for (let i = 0, n = orgs.length; i < n; i++) {
+            if (!orgs[i].living) to_remove.push(i);
         }
         this.removeOrganisms(to_remove);
     }
