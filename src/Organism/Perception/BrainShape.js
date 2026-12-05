@@ -129,7 +129,10 @@ function clampBrainShape(N, frac) {
         frac: f,
         sense_n: SENSE_N,
         action_n: ACTION_N,
-        params: n * n + n * SENSE_N + ACTION_N * n + n + 1,
+        // W + Win + Wout + Wtune + b + gain. Wtune is the hive-band readout: one
+        // row of N, whose scalar output picks which collective channel this brain
+        // lives on (see CollectiveField's band section).
+        params: n * n + n * SENSE_N + ACTION_N * n + n + n + 1,
         adjusted,
     };
 }

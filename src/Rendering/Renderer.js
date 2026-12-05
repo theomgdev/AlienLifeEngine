@@ -53,8 +53,14 @@ class Renderer {
      *
      * This is the hive mind made visible: each organism deposits its shared state
      * into a disc around itself, so populations grow smooth coloured territories
-     * and you can watch thought spread across the map. Hue says which way a region's
-     * collective leans, alpha says how strongly it is thinking.
+     * and you can watch thought spread across the map. Hue now says WHICH BAND a
+     * region is thinking on and alpha says how strongly, so two lineages sharing
+     * ground on different channels read as two colours overlapping rather than one
+     * averaged smear -- the tuning behaviour is the thing worth seeing.
+     *
+     * Where bands overlap the loudest one owns the pixel. Blending them would mix
+     * toward grey exactly where the interesting thing is happening, and a hue is
+     * not a quantity that averages meaningfully anyway.
      *
      * The field data is circular (see CollectiveField), so the drawing must be too:
      * painting one flat rect per tile produced a hard-edged chessboard regardless.
@@ -62,6 +68,9 @@ class Renderer {
      * and then scaled up with the browser's own bilinear filter, which turns the
      * tile grid into gradients for free. One putImageData plus one drawImage, so it
      * is also cheaper than the per-tile fillRect loop it replaces.
+     *
+     * Only live tiles are visited, per band, so an empty world costs the clear and
+     * nothing else -- the same reason commit() keeps a live list.
      */
     renderCollectiveOverlay(field) {
         const o = this._ensureOverlay();
@@ -75,28 +84,40 @@ class Renderer {
             o.buf.height = tr;
             o.bufCtx = o.buf.getContext('2d');
             o.img = o.bufCtx.createImageData(tc, tr);
+            // Per-tile winning intensity, so a later band only overwrites a pixel
+            // it is actually louder than. Kept alongside the ImageData because it
+            // has the same lifetime and the same shape.
+            o.best = new Float32Array(tc * tr);
         }
 
         const data = o.img.data;
+        const best = o.best;
+        data.fill(0);
+        best.fill(0);
+        const bands = field.planes ? field.planes.length : 0;
         let any = false;
-        for (let t = 0; t < field.tiles; t++) {
-            const p = t * 4;
-            const intensity = field.tileIntensity(t);
-            if (intensity < 0.002) {            // silent region: fully transparent
-                data[p + 3] = 0;
-                continue;
+        for (let band = 0; band < bands; band++) {
+            const load = field.bandLoad(band);
+            if (load === 0) continue;
+            // The band's own colour: spread the 21 channels around the wheel so
+            // neighbouring bands are neighbouring hues and a lineage drifting one
+            // band over is visibly a small move.
+            const rgb = hslToRgb(band / bands, 0.95, 0.58);
+            const plane = field.planes[band];
+            const live = plane.live, inten = plane.inten;
+            for (let idx = 0; idx < load; idx++) {
+                const t = live[idx];
+                const intensity = inten[t];
+                if (intensity < 0.002) continue;     // too quiet to show
+                if (intensity <= best[t]) continue;  // a louder band already owns it
+                best[t] = intensity;
+                any = true;
+                const p = t * 4;
+                data[p] = rgb[0];
+                data[p + 1] = rgb[1];
+                data[p + 2] = rgb[2];
+                data[p + 3] = Math.min(133, 17 + intensity * 322) | 0;
             }
-            any = true;
-            const v = field.tileVector(t);
-            const a = v[0] || 0;
-            const b = field.channels > 1 ? v[1] : 0;
-            // direction of the collective lean -> hue; magnitude -> alpha
-            const hue = (Math.atan2(b, a) / Math.PI) * 180 + 180;
-            const rgb = hslToRgb(hue / 360, 0.95, 0.58);
-            data[p] = rgb[0];
-            data[p + 1] = rgb[1];
-            data[p + 2] = rgb[2];
-            data[p + 3] = Math.min(133, 17 + intensity * 322) | 0;
         }
 
         const ctx = o.ctx;

@@ -37,6 +37,7 @@ class Chronicle {
         this.peak_cells = 0;
         this.last_pop = 0;
         this.culture_high = false;
+        this.bands_split = false;
         this.epoch = 1;               // increments on each apocalypse
         this.epoch_base = 0;          // monotonic clock offset across resets
         this._tick_of_last = -1e9;
@@ -49,6 +50,7 @@ class Chronicle {
         this.peak_pop = 0;
         this.peak_cells = 0;
         this.culture_high = false;
+        this.bands_split = false;
     }
 
     /**
@@ -199,6 +201,25 @@ class Chronicle {
                 this.log(KIND.CULTURE,
                     `Tick ${env.total_ticks.toLocaleString()} — regional cultures have merged into one mind.`,
                     'culture_merge');
+            }
+
+            // Tuning is a separate story from regional culture: cultures differ by
+            // WHAT a region thinks, bands by WHICH CHANNEL it thinks on, and a
+            // world can do either without the other. Entropy rather than a band
+            // count, because one stray mutant occupies a band as surely as half
+            // the population does, and only the distribution is news.
+            const spread = field.bandEntropy();
+            const occupied = field.bandsOccupied();
+            if (spread > 0.45 && !this.bands_split) {
+                this.bands_split = true;
+                this.log(KIND.CULTURE,
+                    `Tick ${env.total_ticks.toLocaleString()} — the hive mind has fractured across ${occupied} channels. Lineages no longer all hear each other.`,
+                    'bands_split');
+            } else if (spread < 0.12 && this.bands_split) {
+                this.bands_split = false;
+                this.log(KIND.CULTURE,
+                    `Tick ${env.total_ticks.toLocaleString()} — the world has converged onto a single channel again.`,
+                    'bands_merge');
             }
         }
 

@@ -8,8 +8,22 @@
 //   h  = [ shared (from the field) | private (persists in the arena) ]
 //   h' = tanh( RMSNorm(W h + Win s + b) * gain )
 //   a  = Wout h'                     -> argmax picks the action
+//   t  = inertia * t + (1-inertia) * tanh(Wtune h')   -> rounded to a band
 //   private part -> written back to the arena
-//   shared part  -> contributed back to the organism's local field tile
+//   shared part  -> contributed back to the organism's band of the local field
+//
+// The tuning readout `t` is what makes the hive mind a choice. It names one of 21
+// bands of the collective field, and the brain reads and writes only that band —
+// so a lineage can tune away from a noisy channel, or onto a neighbour's. The
+// value is updated BEFORE the shared slice goes in, so the band a brain writes to
+// is the band it just decided on, and the next tick reads from there.
+//
+// `t` is a leaky integral rather than the raw readout, because h' changes every
+// tick: taken directly, the band's measured median life was ONE tick, which is
+// noise wearing a channel's name. The leak rate is the lineage's own evolved
+// inertia, so holding a channel against a momentary spike is a strategy the world
+// can discover rather than a constant chosen here.
+// Measured in Research/harness/perf/band_stability.js
 //
 // Senses enter through their own matrix Win and actions leave through Wout. They
 // used to share h directly — senses overwriting the leading private channels and
@@ -46,6 +60,10 @@ const INTENT_TURN_R  = 5;   // rotate the body one step right
 
 const RNG = require('../../Utils/RNG');
 const Directions = require('../Directions');
+const { bandForHeld, BAND_MID, BANDS } = require('../../Collective/CollectiveField');
+// BrainArena owns the inertia bounds because it owns the array they live in.
+// Acyclic: BrainArena requires only CollectiveField, never this file.
+const { INERTIA_DEFAULT, clampInertia } = require('./BrainArena');
 
 const EPS = 1e-8;
 
@@ -167,11 +185,12 @@ class NeuralBrain {
         const action_n = arena.action_n;
         ensureScratch(N);
 
-        const W = arena.W, Win = arena.Win, Wout = arena.Wout;
+        const W = arena.W, Win = arena.Win, Wout = arena.Wout, Wtune = arena.Wtune;
         const b = arena.b, hPriv = arena.hPriv;
         const wOff = arena.wOffset(this.slot);
         const inOff = arena.winOffset(this.slot);
         const outOff = arena.woutOffset(this.slot);
+        const tuneOff = arena.wtuneOffset(this.slot);
         const bOff = arena.bOffset(this.slot);
         const pOff = arena.pOffset(this.slot);
         const gain = arena.gain[this.slot];
@@ -182,8 +201,13 @@ class NeuralBrain {
         // Every channel of h is state. Senses no longer overwrite any of it, and
         // actions are no longer read out of it: both go through their own weight
         // matrices, so N is a pure memory budget.
+        //
+        // The shared half arrives from the band this brain was tuned to last tick,
+        // which is also the band it broadcast on, so a mind hears what it said and
+        // what anyone else on that channel said -- and nothing at all from the
+        // channels it is not listening to.
         if (this.field) {
-            this.field.read(org.c, org.r, _shared);
+            this.field.read(org.c, org.r, arena.band[this.slot], _shared);
             for (let i = 0; i < shared_n; i++) _hFull[i] = _shared[i];
         } else {
             for (let i = 0; i < shared_n; i++) _hFull[i] = 0;
@@ -210,8 +234,29 @@ class NeuralBrain {
         // --- write back -------------------------------------------------------
         for (let i = 0; i < private_n; i++) hPriv[pOff + i] = _hNext[shared_n + i];
         if (this.field) {
+            // Retune first, then broadcast: the band is a decision taken from this
+            // tick's state, so the deposit belongs on the newly chosen channel. A
+            // creature that has just decided to leave a noisy band should not shout
+            // into it one last time.
+            //
+            // The readout is leaked into a held signal rather than used directly.
+            // h' moves every tick, so the raw readout gave a band with a measured
+            // median life of ONE tick -- noise, not a channel, and nothing can
+            // coordinate on it. The leak is this lineage's own evolved inertia, so
+            // how stubbornly to hold a channel is itself under selection.
+            //
+            // Smoothing alone was still not enough: a signal parked on a band
+            // boundary dithers across it every tick however slowly it moves. The
+            // band therefore comes from bandForHeld, which keeps the current band
+            // until the signal has genuinely left it.
+            let tune = 0;
+            for (let c = 0; c < N; c++) tune += Wtune[tuneOff + c] * _hNext[c];
+            const k = arena.inertia[this.slot];
+            const held = k * arena.tune[this.slot] + (1 - k) * Math.tanh(tune);
+            arena.tune[this.slot] = held;
+            arena.band[this.slot] = bandForHeld(held, arena.band[this.slot]);
             for (let i = 0; i < shared_n; i++) _shared[i] = _hNext[i];
-            this.field.write(org.c, org.r, _shared);
+            this.field.write(org.c, org.r, arena.band[this.slot], _shared);
         }
 
         // --- action readout: a = Wout h' --------------------------------------
@@ -252,8 +297,9 @@ class NeuralBrain {
         const arena = this.arena;
         if (!arena || this.slot < 0) return null;
         const N = arena.N, shared_n = arena.shared_n, private_n = arena.private_n;
+        const band = arena.band[this.slot];
         const sharedVals = new Float32Array(shared_n);
-        if (this.field) this.field.read(this.owner.c, this.owner.r, sharedVals);
+        if (this.field) this.field.read(this.owner.c, this.owner.r, band, sharedVals);
         const pOff = arena.pOffset(this.slot);
         const weights = Array.from(
             arena.W.subarray(arena.wOffset(this.slot), arena.wOffset(this.slot) + N * N));
@@ -271,6 +317,13 @@ class NeuralBrain {
             weights,
             blank,
             gain: arena.gain[this.slot],
+            band,
+            bands: BANDS,
+            // The held signal, not the band's nominal centre: it says how close
+            // the creature is to crossing into the next channel, which is the
+            // thing a band number alone cannot show.
+            tuning: arena.tune[this.slot],
+            inertia: arena.inertia[this.slot],
         };
     }
 
@@ -286,9 +339,13 @@ class NeuralBrain {
             sense_n,
             action_n,
             gain: arena.gain[this.slot],
+            band: arena.band[this.slot],
+            tune: arena.tune[this.slot],
+            inertia: arena.inertia[this.slot],
             W: Array.from(arena.W.subarray(arena.wOffset(this.slot), arena.wOffset(this.slot) + N * N)),
             Win: Array.from(arena.Win.subarray(arena.winOffset(this.slot), arena.winOffset(this.slot) + N * sense_n)),
             Wout: Array.from(arena.Wout.subarray(arena.woutOffset(this.slot), arena.woutOffset(this.slot) + action_n * N)),
+            Wtune: Array.from(arena.Wtune.subarray(arena.wtuneOffset(this.slot), arena.wtuneOffset(this.slot) + N)),
             b: Array.from(arena.b.subarray(arena.bOffset(this.slot), arena.bOffset(this.slot) + N)),
         };
     }
@@ -335,6 +392,30 @@ class NeuralBrain {
         const bOff = arena.bOffset(this.slot);
         const nB = Math.min(N, raw.b ? raw.b.length : 0);
         for (let i = 0; i < nB; i++) arena.b[bOff + i] = raw.b[i];
+
+        // A pre-band save has no tuning row, and the slot it is loading into was
+        // randomised by attach(). Leaving it would give every creature in an old
+        // world a random channel while that world's single saved field sits on the
+        // middle band -- the hive would come back broken. Zeroed, the readout is
+        // silent, so the whole population loads onto the middle band where its
+        // field is, and evolution moves it from there.
+        const tuneOff = arena.wtuneOffset(this.slot);
+        if (raw.Wtune) {
+            const nT = Math.min(N, raw.Wtune.length);
+            for (let i = 0; i < nT; i++) arena.Wtune[tuneOff + i] = raw.Wtune[i];
+            for (let i = nT; i < N; i++) arena.Wtune[tuneOff + i] = 0;
+        } else {
+            arena.Wtune.fill(0, tuneOff, tuneOff + N);
+        }
+        arena.band[this.slot] = raw.band !== undefined
+            && raw.band >= 0 && raw.band < BANDS ? raw.band | 0 : BAND_MID;
+        // The held signal has to arrive with the band or the creature slides off
+        // its own channel within a few ticks of the world loading. A pre-band save
+        // has neither, and zero is the middle band -- consistent with where that
+        // save's single field lands.
+        arena.tune[this.slot] = Number.isFinite(raw.tune) ? raw.tune : 0;
+        arena.inertia[this.slot] = clampInertia(
+            raw.inertia !== undefined ? raw.inertia : INERTIA_DEFAULT);
 
         arena.gain[this.slot] = raw.gain !== undefined ? raw.gain : 1;
     }

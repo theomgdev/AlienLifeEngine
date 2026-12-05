@@ -7,6 +7,7 @@
 
 const WorldConfig = require("../WorldConfig");
 const Hyperparams = require("../Hyperparameters");
+const CollectiveField = require("../Collective/CollectiveField");
 const { BRAIN_LIMITS, SIGMA_PER_MUTABILITY, brainSigmaFor, COUPLING_DEFAULT,
         clampBrainShape, clampFieldParams, clampNum } = require('../Organism/Perception/BrainShape');
 
@@ -261,11 +262,46 @@ class HiveControls {
         $('#random-start').prop('checked', Hyperparams.randomStart);
         this.syncBrainMutationMode();
         if (arena) {
+            const field = this.env.collective_field;
+            const bands = field ? CollectiveField.BANDS : 0;
             $('#brain-shape-readout').text(
                 `${arena.N} channels: ${arena.shared_n} collective / ${arena.private_n} private`
-                + ` · ${arena.sense_n} senses · ${arena.action_n} actions · ${arena.paramCount()} parameters`);
+                + ` · ${arena.sense_n} senses · ${arena.action_n} actions · ${arena.paramCount()} parameters`
+                + (bands ? ` · ${bands} tunable bands` : ''));
         }
         this.syncUI();
+    }
+
+    /**
+     * Live readout of how the world's minds are distributed across bands.
+     *
+     * Called from the stats refresh rather than from loadValuesFromParams,
+     * because unlike every other value in this panel it is not a setting: it is
+     * what the population is currently doing with one, and it changes without
+     * anyone touching a control.
+     */
+    syncBandUsage() {
+        const el = $('#hive-band-readout');
+        if (!el.length) return;
+        const field = this.env.collective_field;
+        if (!field) { el.text(''); return; }
+        const occupied = field.bandsOccupied();
+        let text;
+        if (occupied === 0) {
+            text = 'No mind is broadcasting — the collective is silent.';
+        } else {
+            const spread = field.bandEntropy();
+            text = `${occupied} of ${CollectiveField.BANDS} channels in use`
+                + ` · loudest is band ${field.busiestBand()}`
+                + ` · spread ${spread.toFixed(2)}`
+                + (spread < 0.12 ? ' (one voice)' : spread > 0.45 ? ' (fractured)' : '');
+        }
+        // Written only on change: this runs every frame, and the readout is a
+        // short sentence that mostly stays the same, so an unconditional text()
+        // would be a DOM write per frame for no visible difference.
+        if (text === this._band_text) return;
+        this._band_text = text;
+        el.text(text);
     }
 
 }

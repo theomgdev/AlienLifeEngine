@@ -374,6 +374,103 @@ check('MAX_EYES leaves room for valence + proximity pairs',
         `max diff ${wdiff}`);
 }
 
+// --- hive-mind band tuning -----------------------------------------------
+// The band decides which slice of the collective a mind reads and writes, so a
+// break here does not error: it silently puts the whole world back on one
+// channel, or scatters every creature onto a random one, and the feature is
+// gone while everything still runs.
+{
+    const CollectiveField = r('src/Collective/CollectiveField');
+    const { BANDS, BAND_MID, BAND_HALF, BAND_HYSTERESIS, bandFor, bandForHeld } = CollectiveField;
+
+    // The mapping the whole feature is specified by: -1 is the first band,
+    // -0.9 the second, and so on to +1 at the last.
+    const mapping = [[-1, 0], [-0.9, 1], [-0.8, 2], [0, BAND_MID], [0.9, 19], [1, 20]];
+    const badMap = mapping.filter(([v, want]) => bandFor(v) !== want);
+    check('the tuning signal maps onto bands as specified', badMap.length === 0,
+        `${BANDS} bands, ${mapping.length - badMap.length}/${mapping.length} exact`);
+
+    // Out of range and NaN must land somewhere valid: the band indexes a plane
+    // array, so anything else is an out-of-bounds read every tick.
+    const guards = [-99, 99, NaN, Infinity, -Infinity];
+    const badGuard = guards.filter((v) => {
+        const b = bandFor(v);
+        return !(Number.isInteger(b) && b >= 0 && b < BANDS);
+    });
+    check('no tuning value can index outside the band range', badGuard.length === 0,
+        `${guards.length} hostile inputs`);
+
+    // Hysteresis may not exceed one half-band. At exactly one, leaving a band
+    // costs the distance to its neighbour's CENTRE; past that the neighbour
+    // stops being reachable and the dial keeps its positions while losing the
+    // ability to step between them.
+    check('a creature can still reach the band next door',
+        BAND_HYSTERESIS <= BAND_HALF + 1e-12,
+        `hysteresis ${BAND_HYSTERESIS} vs half-band ${BAND_HALF}`);
+
+    // A signal sitting inside its current band must not move: that dither is
+    // what made the band a 1-tick flicker instead of a channel.
+    const centre = (7 - BAND_MID) / 10;
+    check('a band holds while its signal stays inside',
+        bandForHeld(centre, 7) === 7
+        && bandForHeld(centre + BAND_HALF * 0.9, 7) === 7,
+        'centre and near-boundary both hold');
+    check('a band yields once its signal reaches the next centre',
+        bandForHeld(centre + 2 * BAND_HALF + 1e-6, 7) === 8,
+        'one band over, not frozen');
+
+    // Band and its smoothed signal must both survive inheritance, or a newborn
+    // slides off its parent's channel within a few ticks of being born.
+    const arena = new BrainArena(8, shape.N, shape.shared_n, shape.sense_n, shape.action_n);
+    const p = arena.alloc(), c = arena.alloc();
+    arena.randomize(p, RNG, 0.6);
+    arena.band[p] = 17;
+    arena.tune[p] = 0.7;
+    arena.inertia[p] = 0.42;
+    arena.copy(p, c);
+    check('a newborn wakes on its parent band',
+        arena.band[c] === 17 && Math.abs(arena.tune[c] - 0.7) < 1e-6
+        && Math.abs(arena.inertia[c] - 0.42) < 1e-6,
+        `band=${arena.band[c]} tune=${arena.tune[c].toFixed(3)} inertia=${arena.inertia[c].toFixed(3)}`);
+
+    // A released slot must not hand its channel to the next occupant.
+    arena.release(c);
+    const reused = arena.alloc();
+    check('a recycled slot does not inherit a stranger band',
+        arena.band[reused] === BAND_MID && arena.tune[reused] === 0,
+        `band=${arena.band[reused]} tune=${arena.tune[reused]}`);
+
+    // Reading a band nobody broadcasts on must be silence, not an allocation:
+    // tuning away from a crowded channel is meant to be the cheapest move an
+    // organism has, and a read that allocates would make it the most expensive.
+    const field = new CollectiveField(120, 120, 6, shape.shared_n, 0.85, 20);
+    const out = new Float32Array(shape.shared_n);
+    field.read(60, 60, 3, out);
+    let silent = true;
+    for (let i = 0; i < out.length; i++) if (out[i] !== 0) silent = false;
+    check('an unused band reads as silence and allocates nothing',
+        silent && field.planes[3] === null && field.bandsOccupied() === 0,
+        `plane allocated: ${field.planes[3] !== null}`);
+
+    // Two bands must not leak into each other -- that is the whole feature.
+    const vals = new Float32Array(shape.shared_n);
+    for (let i = 0; i < vals.length; i++) vals[i] = 0.8;
+    field.write(60, 60, 4, vals);
+    field.commit();
+    const onFour = new Float32Array(shape.shared_n);
+    const onFive = new Float32Array(shape.shared_n);
+    field.read(60, 60, 4, onFour);
+    field.read(60, 60, 5, onFive);
+    let heard = 0, overheard = 0;
+    for (let i = 0; i < onFour.length; i++) {
+        heard += Math.abs(onFour[i]);
+        overheard += Math.abs(onFive[i]);
+    }
+    check('a band hears only its own broadcasters',
+        heard > 0 && overheard === 0,
+        `own ${heard.toFixed(4)}, neighbour ${overheard.toFixed(4)}`);
+}
+
 console.log('');
 if (failures) {
     console.log(`${failures} invariant(s) failed`);

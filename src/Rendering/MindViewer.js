@@ -49,7 +49,10 @@ class MindViewer {
         const bar_w = Math.max(2, Math.floor(220 / N));
         const matrix_px = Math.min(96, N * CELL);
         this.canvas.width = Math.max(240, bar_w * N + 20);
-        this.canvas.height = BAR_H + matrix_px + 34;
+        // Two label rows under the bars now: the channel legend and the band this
+        // mind is tuned to. The matrix starts below both.
+        const matrix_y = BAR_H + 40;
+        this.canvas.height = matrix_y + matrix_px + 6;
         ctx.fillStyle = '#18202c';
         ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
 
@@ -94,9 +97,33 @@ class MindViewer {
         ctx.fillText(gain_label,
             this.canvas.width - ctx.measureText(gain_label).width - 8, BAR_H + 22);
 
+        // ---- which collective channel this mind is tuned to ----
+        // The shared bars above are read from exactly one band, so without this the
+        // panel shows values with no way to tell whose they are: two creatures side
+        // by side on different channels look like the same reading disagreeing.
+        // The tuning signal is shown beside the band because it says how close the
+        // lineage is to drifting onto the next one.
+        if (info.band !== undefined) {
+            const bands = info.bands || 21;
+            const hue = info.band / bands;
+            ctx.fillStyle = `hsl(${(hue * 360).toFixed(0)}, 95%, 58%)`;
+            const band_label = `band ${info.band}/${bands - 1}`
+                + (Number.isFinite(info.tuning) ? ` (${info.tuning.toFixed(2)})` : '');
+            ctx.fillText(band_label, 10, BAR_H + 34);
+            // Inertia says whether this lineage holds its channel or chases the
+            // loudest one, which is the difference between two creatures that look
+            // identical on the same band right now.
+            if (Number.isFinite(info.inertia)) {
+                ctx.fillStyle = '#68727f';
+                const hold_label = `hold ${info.inertia.toFixed(2)}`;
+                ctx.fillText(hold_label,
+                    this.canvas.width - ctx.measureText(hold_label).width - 8, BAR_H + 34);
+            }
+        }
+
         // ---- weight matrix: the inherited, evolved part ----
         const cell = Math.max(1, Math.floor(matrix_px / N));
-        const ox = 10, oy = BAR_H + 28;
+        const ox = 10, oy = matrix_y;
         const W = info.weights;
         for (let r = 0; r < N; r++) {
             for (let c = 0; c < N; c++) {

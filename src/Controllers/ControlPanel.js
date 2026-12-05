@@ -579,6 +579,7 @@ class ControlPanel {
         $('#hud-live-fps').text(fpsVal + " FPS");
         $('#reset-count').text("Auto reset count: " + this.engine.env.reset_count);
         this.stats_panel.updateDetails();
+        if (this.hive_controls) this.hive_controls.syncBandUsage();
         if (WorldConfig.headless)
             this.updateHeadlessIcon(delta_time);
 

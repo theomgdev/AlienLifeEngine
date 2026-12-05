@@ -10,9 +10,38 @@
 //   W      : N*N   recurrent weight matrix (row-major)
 //   Win    : N*S   sensory input weights (S = sense channel count)
 //   Wout   : A*N   action readout weights (A = action count)
+//   Wtune  : N     hive-band readout weights (which collective channel to use)
 //   b      : N     bias
 //   hPriv  : P     private state (P = N - shared_n), persists across ticks
+//   tune   : 1     smoothed tuning signal; the band is this value quantised
+//   inertia: 1     evolvable 0..0.99, how slowly `tune` follows the readout
+//   band   : 1     which collective band this brain is currently tuned to
 //   gain   : 1     evolvable RMSNorm gain
+//
+// Wtune is a readout like Wout, not an action: its scalar output names the band of
+// the CollectiveField this brain reads and writes. One row rather than a
+// 21-way argmax because the bands are ordered — neighbouring bands are
+// neighbouring values of one signal, so a mutation moves a lineage to an adjacent
+// channel instead of teleporting it, and the whole decision costs N multiply-adds.
+//
+// `tune` and `inertia` exist because the raw readout is not a channel. Measured
+// with the band taken straight from tanh(Wtune h'): median 1 tick on a band, p90
+// 2 ticks, and 0.6% of switches crossing all 20 bands at once -- h' moves every
+// tick and the readout saturates, so the "channel" was state noise and no two
+// creatures could ever agree on one. `tune` is a leaky integral of the readout,
+// exactly as CollectiveField leaks its own field, which gives the band the
+// inertia that makes it a trait instead of a flicker.
+//
+// `inertia` is evolvable rather than a constant because how stubbornly to hold a
+// channel is a strategy, not a tuning value: a lineage hiding on a quiet band
+// wants to be deaf to a momentary spike, while one tracking prey wants to follow
+// it. Both are reachable, and nothing here picks for them.
+// Measured in Research/harness/perf/band_stability.js
+//
+// `tune`, `inertia` and `band` all live here beside hPriv because they are state
+// and traits, not weights: they are written by thinking, they persist between
+// ticks, and they cross to a child at birth so a newborn wakes listening on its
+// parent's channel.
 //
 // Win/Wout exist because senses used to be written *over* the leading private
 // state channels and actions read *out of* the trailing ones. That made N a
@@ -23,6 +52,23 @@
 // Measured in Research/harness/ux_probe/mem_alive.js.
 //
 // Shared state is NOT stored here — it lives in CollectiveField.
+
+const { BAND_MID } = require('../../Collective/CollectiveField');
+
+// How slowly a brain's tuning signal follows its own readout, as a leak: 0 means
+// the band is the raw readout and flickers every tick (measured median run: 1
+// tick), while 0.9 holds a channel through a dozen noisy ticks. The default holds
+// a band for ~10 ticks, long enough for neighbours to actually meet on one.
+// Capped below 1 because exactly 1 would freeze the signal forever -- a lineage
+// could evolve onto a band it can never leave, with no path back.
+const INERTIA_DEFAULT = 0.9;
+const INERTIA_MAX = 0.99;
+
+function clampInertia(v) {
+    const k = Number(v);
+    if (!Number.isFinite(k)) return INERTIA_DEFAULT;
+    return k < 0 ? 0 : (k > INERTIA_MAX ? INERTIA_MAX : k);
+}
 
 class BrainArena {
     constructor(capacity, N, shared_n, sense_n, action_n) {
@@ -40,7 +86,7 @@ class BrainArena {
     /** Total evolvable parameters per brain. */
     paramCount() {
         const { N, sense_n, action_n } = this;
-        return N * N + N * sense_n + action_n * N + N + 1;
+        return N * N + N * sense_n + action_n * N + N + N + 1;
     }
 
     grow(capacity) {
@@ -51,24 +97,39 @@ class BrainArena {
         const W = new Float32Array(capacity * N * N);
         const Win = new Float32Array(capacity * N * sense_n);
         const Wout = new Float32Array(capacity * action_n * N);
+        const Wtune = new Float32Array(capacity * N);
         const b = new Float32Array(capacity * N);
         const hPriv = new Float32Array(capacity * private_n);
         const gain = new Float32Array(capacity);
+        // Uint8 is enough for 21 bands and keeps the whole world's tuning in one
+        // cache line per 64 brains, which matters because the renderer and the
+        // stats sweep both walk it.
+        const band = new Uint8Array(capacity);
+        const tune = new Float32Array(capacity);
+        const inertia = new Float32Array(capacity);
 
         if (old > 0) {
             W.set(this.W);
             Win.set(this.Win);
             Wout.set(this.Wout);
+            Wtune.set(this.Wtune);
             b.set(this.b);
             hPriv.set(this.hPriv);
             gain.set(this.gain);
+            band.set(this.band);
+            tune.set(this.tune);
+            inertia.set(this.inertia);
         }
         this.W = W;
         this.Win = Win;
         this.Wout = Wout;
+        this.Wtune = Wtune;
         this.b = b;
         this.hPriv = hPriv;
         this.gain = gain;
+        this.band = band;
+        this.tune = tune;
+        this.inertia = inertia;
 
         for (let i = capacity - 1; i >= old; i--) this.free.push(i);
         this.capacity = capacity;
@@ -87,9 +148,13 @@ class BrainArena {
         this.W.fill(0, slot * N * N, (slot + 1) * N * N);
         this.Win.fill(0, slot * N * sense_n, (slot + 1) * N * sense_n);
         this.Wout.fill(0, slot * action_n * N, (slot + 1) * action_n * N);
+        this.Wtune.fill(0, slot * N, (slot + 1) * N);
         this.b.fill(0, slot * N, (slot + 1) * N);
         this.hPriv.fill(0, slot * private_n, (slot + 1) * private_n);
         this.gain[slot] = 1;
+        this.band[slot] = BAND_MID;
+        this.tune[slot] = 0;
+        this.inertia[slot] = INERTIA_DEFAULT;
         this.free.push(slot);
         this.used--;
     }
@@ -116,18 +181,24 @@ class BrainArena {
             this.winOffset(toSlot));
         this.Wout.set(src.Wout.subarray(src.woutOffset(fromSlot), src.woutOffset(fromSlot) + action_n * N),
             this.woutOffset(toSlot));
+        this.Wtune.set(src.Wtune.subarray(src.wtuneOffset(fromSlot), src.wtuneOffset(fromSlot) + N),
+            this.wtuneOffset(toSlot));
         this.b.set(src.b.subarray(src.bOffset(fromSlot), src.bOffset(fromSlot) + N),
             this.bOffset(toSlot));
         // Private state crosses with the weights, exactly as in the same-arena path.
         this.hPriv.set(src.hPriv.subarray(src.pOffset(fromSlot), src.pOffset(fromSlot) + private_n),
             this.pOffset(toSlot));
         this.gain[toSlot] = src.gain[fromSlot];
+        this.band[toSlot] = src.band[fromSlot];
+        this.tune[toSlot] = src.tune[fromSlot];
+        this.inertia[toSlot] = src.inertia[fromSlot];
         return true;
     }
 
     wOffset(slot) { return slot * this.N * this.N; }
     winOffset(slot) { return slot * this.N * this.sense_n; }
     woutOffset(slot) { return slot * this.action_n * this.N; }
+    wtuneOffset(slot) { return slot * this.N; }
     bOffset(slot) { return slot * this.N; }
     pOffset(slot) { return slot * this.private_n; }
 
@@ -144,9 +215,13 @@ class BrainArena {
         this.W.fill(0, this.wOffset(slot), this.wOffset(slot) + N * N);
         this.Win.fill(0, this.winOffset(slot), this.winOffset(slot) + N * sense_n);
         this.Wout.fill(0, this.woutOffset(slot), this.woutOffset(slot) + action_n * N);
+        this.Wtune.fill(0, this.wtuneOffset(slot), this.wtuneOffset(slot) + N);
         this.b.fill(0, this.bOffset(slot), this.bOffset(slot) + N);
         this.hPriv.fill(0, this.pOffset(slot), this.pOffset(slot) + private_n);
         this.gain[slot] = 1;
+        this.band[slot] = BAND_MID;
+        this.tune[slot] = 0;
+        this.inertia[slot] = INERTIA_DEFAULT;
     }
 
     /** Randomise a slot — used for the first brain of a lineage. */
@@ -155,14 +230,19 @@ class BrainArena {
         const wOff = this.wOffset(slot);
         const inOff = this.winOffset(slot);
         const outOff = this.woutOffset(slot);
+        const tuneOff = this.wtuneOffset(slot);
         const bOff = this.bOffset(slot);
         const pOff = this.pOffset(slot);
         for (let i = 0; i < N * N; i++) this.W[wOff + i] = rng.gauss() * scale;
         for (let i = 0; i < N * sense_n; i++) this.Win[inOff + i] = rng.gauss() * scale;
         for (let i = 0; i < action_n * N; i++) this.Wout[outOff + i] = rng.gauss() * scale;
+        for (let i = 0; i < N; i++) this.Wtune[tuneOff + i] = rng.gauss() * scale;
         for (let i = 0; i < N; i++) this.b[bOff + i] = rng.gauss() * 0.1;
         for (let i = 0; i < private_n; i++) this.hPriv[pOff + i] = 0;
         this.gain[slot] = 1;
+        this.band[slot] = BAND_MID;
+        this.tune[slot] = 0;
+        this.inertia[slot] = INERTIA_DEFAULT;
     }
 
     /** Copy a parent's brain into a child's slot (inheritance, before mutation). */
@@ -171,10 +251,12 @@ class BrainArena {
         const fW = this.wOffset(fromSlot), tW = this.wOffset(toSlot);
         const fI = this.winOffset(fromSlot), tI = this.winOffset(toSlot);
         const fO = this.woutOffset(fromSlot), tO = this.woutOffset(toSlot);
+        const fT = this.wtuneOffset(fromSlot), tT = this.wtuneOffset(toSlot);
         const fB = this.bOffset(fromSlot), tB = this.bOffset(toSlot);
         this.W.copyWithin(tW, fW, fW + N * N);
         this.Win.copyWithin(tI, fI, fI + N * sense_n);
         this.Wout.copyWithin(tO, fO, fO + action_n * N);
+        this.Wtune.copyWithin(tT, fT, fT + N);
         this.b.copyWithin(tB, fB, fB + N);
         // The child also starts life holding the parent's private state, so a
         // newborn wakes mid-thought instead of from zero. This is a parental
@@ -187,6 +269,16 @@ class BrainArena {
         this.hPriv.copyWithin(this.pOffset(toSlot), this.pOffset(fromSlot),
             this.pOffset(fromSlot) + private_n);
         this.gain[toSlot] = this.gain[fromSlot];
+        // The band crosses too, for the same reason: a newborn wakes listening on
+        // its parent's channel rather than on the default one, so a lineage that
+        // found a quiet band hands that choice to its children instead of having
+        // every generation rediscover it from the middle.
+        this.band[toSlot] = this.band[fromSlot];
+        // The smoothed signal crosses with the band, or the child would start at
+        // tune=0 -- the middle of the dial -- and slide off its inherited channel
+        // over the next few ticks, which is inheritance of the band in name only.
+        this.tune[toSlot] = this.tune[fromSlot];
+        this.inertia[toSlot] = this.inertia[fromSlot];
     }
 
     /**
@@ -200,19 +292,28 @@ class BrainArena {
      * perception weight is exactly as likely to be touched per-parameter as a
      * recurrent one. Weighting by size matters: Win and Wout are much smaller
      * than W, and mutating "one of each" would hammer them far harder.
+     *
+     * Wtune is the smallest of all at one row, and it joins on the same terms.
+     * That is deliberate rather than generous: a band change is a large
+     * behavioural jump from a small weight change, so giving the row a privileged
+     * rate would make a lineage's channel flicker every generation and never
+     * become a trait. Per-parameter parity leaves the band as stable as anything
+     * else the brain inherits.
      */
     mutate(slot, rng, sigma = 0.08) {
         const { N, sense_n, action_n } = this;
         const nW = N * N;
         const nI = N * sense_n;
         const nO = action_n * N;
+        const nT = N;
 
         const mats = [
             { arr: this.W, off: this.wOffset(slot), n: nW },
             { arr: this.Win, off: this.winOffset(slot), n: nI },
             { arr: this.Wout, off: this.woutOffset(slot), n: nO },
+            { arr: this.Wtune, off: this.wtuneOffset(slot), n: nT },
         ];
-        const total = nW + nI + nO;
+        const total = nW + nI + nO + nT;
 
         // jitter ~10% of every matrix
         for (const m of mats) {
@@ -241,14 +342,25 @@ class BrainArena {
         if (rng.chance(0.10)) {
             this.gain[slot] = Math.max(0.2, Math.min(3.0, this.gain[slot] + rng.gauss() * 0.1));
         }
+        // Channel stubbornness drifts on its own rare schedule, like the gain: it
+        // decides how the next generations read their own tuning readout, so a
+        // lineage settles it over many births rather than re-arguing it at each.
+        if (rng.chance(0.10)) {
+            this.inertia[slot] = clampInertia(this.inertia[slot] + rng.gauss() * 0.08);
+        }
     }
 
     stats() {
         return { capacity: this.capacity, used: this.used, free: this.free.length,
                  params: this.paramCount(),
                  bytes: this.W.byteLength + this.Win.byteLength + this.Wout.byteLength +
-                        this.b.byteLength + this.hPriv.byteLength + this.gain.byteLength };
+                        this.Wtune.byteLength + this.b.byteLength + this.hPriv.byteLength +
+                        this.gain.byteLength + this.band.byteLength +
+                        this.tune.byteLength + this.inertia.byteLength };
     }
 }
 
 module.exports = BrainArena;
+module.exports.INERTIA_DEFAULT = INERTIA_DEFAULT;
+module.exports.INERTIA_MAX = INERTIA_MAX;
+module.exports.clampInertia = clampInertia;
