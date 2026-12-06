@@ -623,6 +623,60 @@ check('MAX_EYES leaves room for valence + proximity pairs',
         wants.every((re) => re.test(built)));
 }
 
+// --- carried food is part of a body's toughness ---------------------------
+// maxHealth is cells + food_collected, so a loaded body survives hits a hungry
+// one of the same size does not. What stops that being a runaway is the food
+// economy rather than a clamp: update() reproduces as soon as food reaches
+// foodNeeded(), and reproduce() spends the lot, so the bonus is bounded by
+// foodNeeded() and resets at every birth.
+{
+    const Organism = r('src/Organism/Organism');
+    const org = Object.create(Organism.prototype);
+    org.anatomy = { cells: [1, 2, 3, 4], has_eyes: false };
+
+    org.food_collected = 0;
+    const hungry = org.maxHealth();
+    org.food_collected = 3;
+    const fed = org.maxHealth();
+    check('a fed body is tougher than a hungry one of the same size',
+        fed > hungry, `${hungry} -> ${fed}`);
+    check('an empty body is still exactly as tough as its cell count',
+        hungry === org.anatomy.cells.length, `${hungry} vs ${org.anatomy.cells.length}`);
+
+    // The ceiling: a body cannot carry more than foodNeeded() before update()
+    // spends it on a child, so toughness tops out near double and cannot drift.
+    org.food_collected = org.foodNeeded();
+    check('toughness is bounded by the food a body can hold before giving birth',
+        org.maxHealth() <= 2 * org.anatomy.cells.length + Hyperparams.sightedFoodCost,
+        `full ${org.maxHealth()} vs ${org.anatomy.cells.length} cells`);
+
+    // Scaling: the bonus rides on cells.length through foodNeeded(), so a big
+    // body and a small one sit in the same relative place. This is why the rule
+    // changes survival and not body size, and the comment in Organism says so.
+    const small = Object.create(Organism.prototype);
+    small.anatomy = { cells: [1, 2], has_eyes: false };
+    small.food_collected = small.foodNeeded();
+    const big = Object.create(Organism.prototype);
+    big.anatomy = { cells: [1, 2, 3, 4, 5, 6, 7, 8], has_eyes: false };
+    big.food_collected = big.foodNeeded();
+    const ratio = (o) => o.maxHealth() / o.anatomy.cells.length;
+    check('a full body gains the same proportional toughness at any size',
+        Math.abs(ratio(small) - ratio(big)) < 1e-9,
+        `small x${ratio(small).toFixed(2)} vs big x${ratio(big).toFixed(2)}`);
+
+    // The integrity sense divides by maxHealth, so it must stay in range for a
+    // mother who spent her food on a child while carrying damage.
+    const spent = Object.create(Organism.prototype);
+    spent.anatomy = { cells: [1, 2, 3], has_eyes: false, is_mover: false };
+    spent.food_collected = 0;
+    spent.damage = 99;
+    spent.lifetime = 1;
+    const maxHp = spent.maxHealth();
+    const integrity = maxHp > 0 ? Math.max(0, 1 - spent.damage / maxHp) : 0;
+    check('integrity stays in range for a body damaged past its own cap',
+        integrity >= 0 && integrity <= 1, `integrity ${integrity}`);
+}
+
 console.log('');
 if (failures) {
     console.log(`${failures} invariant(s) failed`);

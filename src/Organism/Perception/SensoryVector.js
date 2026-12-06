@@ -12,6 +12,8 @@
 //   4..7   per-eye proximity             (1 = touching, 0 = nothing in range)
 //   8      hunger        food_collected / foodNeeded()   -> 0..1
 //   9      integrity     1 - damage / maxHealth()        -> 0..1
+//                        maxHealth is cells + carried food, so a full body
+//                        reads tougher than a hungry one of the same size
 //   10     age           lifetime / lifespan()           -> 0..1
 //   11     random drive  stochastic noise in [-1, 1]     -> spontaneous exploration
 //   12     own column    position across the world       -> -1 left edge, +1 right
