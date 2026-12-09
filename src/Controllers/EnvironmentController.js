@@ -53,10 +53,28 @@ class EnvironmentController extends CanvasController{
           }.bind(this);
     }
 
+    /**
+     * Put the world's middle in the middle of the viewport.
+     *
+     * Life begins at the grid's centre (WorldEnvironment.OriginOfLife), so
+     * pinning the canvas to its top-left corner shows an empty region on any
+     * world larger than the viewport -- a 1000x10000 grid at 3px puts the
+     * organisms 1500px right and 15000px down, entirely off screen, and the user
+     * sees a blank canvas and reasonably concludes the simulation is broken.
+     */
     resetView() {
+        const canvas = this.env.renderer.canvas;
+        const container = $('#' + (this.env.renderer.container_id || 'env'));
+        const view_w = container.width() || canvas.width;
+        const view_h = container.height() || canvas.height;
+        // Negative offsets scroll the canvas so its centre lands on the
+        // viewport's centre; clamped at 0 so a world smaller than the viewport
+        // stays put rather than being pushed away from the corner.
+        const left = Math.min(0, (view_w - canvas.width) / 2);
+        const top = Math.min(0, (view_h - canvas.height) / 2);
         $('#env-canvas').css('transform', 'scale(1)');
-        $('#env-canvas').css('top', '0px');
-        $('#env-canvas').css('left', '0px');
+        $('#env-canvas').css('top', top + 'px');
+        $('#env-canvas').css('left', left + 'px');
         this.scale = 1;
         if (this.env.renderer && this.env.renderer.syncOverlayTransform)
             this.env.renderer.syncOverlayTransform();

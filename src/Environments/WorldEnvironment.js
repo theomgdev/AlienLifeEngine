@@ -121,7 +121,7 @@ class WorldEnvironment extends Environment{
     }
 
     renderFull() {
-        this.renderer.renderFullGrid(this.grid_map.grid);
+        this.renderer.renderFullGrid(this.grid_map);
     }
 
     /**
@@ -344,7 +344,7 @@ class WorldEnvironment extends Environment{
         }
         this.organisms = [];
         this.grid_map.fillGrid(CellStates.empty, !WorldConfig.clear_walls_on_reset);
-        this.renderer.renderFullGrid(this.grid_map.grid);
+        this.renderer.renderFullGrid(this.grid_map);
         this.total_mutability = 0;
         // A world's own clock restarts, but its history does not: the chronicle
         // keeps a monotonic clock so entries from before an extinction stay in
@@ -436,7 +436,7 @@ class WorldEnvironment extends Environment{
         SerializeHelper.overwriteNonObjects(env, this);
         if ($('#override-controls').is(':checked'))
             Hyperparams.loadJsonObj(env.controls)
-        this.renderer.renderFullGrid(this.grid_map.grid);
+        this.renderer.renderFullGrid(this.grid_map);
     }
 }
 

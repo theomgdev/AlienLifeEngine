@@ -89,6 +89,12 @@ for (let i = 0; i < CellStates.all.length; i++) {
 
 const EMPTY_ID = CellStates.empty.id;
 
+// Stand-in for an unmaterialised square: never owned by anyone.
+const EMPTY_CELL = { owner: null };
+
+// Stand-in for a grid carrying no cell map at all.
+const EMPTY_CELLS = new Map();
+
 // Body-relative side offsets per rotation, flattened as
 // [frontC, frontR, rightC, rightR, rearC, rearR, leftC, leftR].
 // Row index is the body's rotation (Directions.up..left), so the facing-to-world
@@ -218,7 +224,12 @@ const SensoryVector = {
         const rotation = org.rotation;
         const cols = grid.cols, rows = grid.rows;
         const ids = grid.state_ids;
-        const rowsGrid = grid.grid;
+        // The grid materialises cell objects lazily, so a square with no object
+        // has never been occupied and cannot be ours. Reading the sparse map
+        // directly keeps the empty case free of any dereference. A caller may
+        // supply a grid with no cell map at all (the invariant stubs do), in
+        // which case nothing is owned.
+        const cellObjs = grid.cells || EMPTY_CELLS;
         const empty_id = EMPTY_ID;
 
         // Body-relative side -> world offset, resolved once for this rotation.
@@ -247,7 +258,7 @@ const SensoryVector = {
             tc = bc + fc; tr = br + fr;
             if (tc >= 0 && tr >= 0 && tc < cols && tr < rows) {
                 id = ids[tr * cols + tc];
-                if (id === empty_id || rowsGrid[tc][tr].owner !== org) {
+                if (id === empty_id || (cellObjs.get(tr * cols + tc) || EMPTY_CELL).owner !== org) {
                     s0 += VALENCE_BY_ID[id]; c0++;
                 }
             }
@@ -255,7 +266,7 @@ const SensoryVector = {
             tc = bc + rc; tr = br + rr;
             if (tc >= 0 && tr >= 0 && tc < cols && tr < rows) {
                 id = ids[tr * cols + tc];
-                if (id === empty_id || rowsGrid[tc][tr].owner !== org) {
+                if (id === empty_id || (cellObjs.get(tr * cols + tc) || EMPTY_CELL).owner !== org) {
                     s1 += VALENCE_BY_ID[id]; c1++;
                 }
             }
@@ -263,7 +274,7 @@ const SensoryVector = {
             tc = bc + bc_; tr = br + br_;
             if (tc >= 0 && tr >= 0 && tc < cols && tr < rows) {
                 id = ids[tr * cols + tc];
-                if (id === empty_id || rowsGrid[tc][tr].owner !== org) {
+                if (id === empty_id || (cellObjs.get(tr * cols + tc) || EMPTY_CELL).owner !== org) {
                     s2 += VALENCE_BY_ID[id]; c2++;
                 }
             }
@@ -271,7 +282,7 @@ const SensoryVector = {
             tc = bc + lc; tr = br + lr;
             if (tc >= 0 && tr >= 0 && tc < cols && tr < rows) {
                 id = ids[tr * cols + tc];
-                if (id === empty_id || rowsGrid[tc][tr].owner !== org) {
+                if (id === empty_id || (cellObjs.get(tr * cols + tc) || EMPTY_CELL).owner !== org) {
                     s3 += VALENCE_BY_ID[id]; c3++;
                 }
             }

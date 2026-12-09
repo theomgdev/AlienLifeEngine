@@ -62,7 +62,7 @@ class OrganismEditor extends Environment{
     }
 
     renderFull() {
-        this.renderer.renderFullGrid(this.grid_map.grid);
+        this.renderer.renderFullGrid(this.grid_map);
         // Draw subtle grid lines on the editor workbench
         const ctx = this.renderer.ctx;
         if (ctx) {

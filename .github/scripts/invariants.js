@@ -748,7 +748,9 @@ check('MAX_EYES leaves room for valence + proximity pairs',
     const foreign = { owner: null, state: CellStates.killer };
     const grid = {
         cols, rows, state_ids: ids,
-        grid: new Proxy({}, { get: () => new Proxy({}, { get: () => foreign }) }),
+        // The grid materialises cell objects lazily into a Map keyed by index.
+        // A get() that answers for every index models "every square occupied".
+        cells: { get: () => foreign },
     };
     ids[20 * cols + 21] = CellStates.killer.id;
 
@@ -791,7 +793,7 @@ check('MAX_EYES leaves room for valence + proximity pairs',
     const selfIds = new Uint8Array(cols * rows).fill(CellStates.empty.id);
     const selfGrid = {
         cols, rows, state_ids: selfIds,
-        grid: new Proxy({}, { get: () => new Proxy({}, { get: () => selfCell }) }),
+        cells: { get: () => selfCell },
     };
     line.c = 20; line.r = 20; line.rotation = 0; line.health = 3; line.lifetime = 0;
     line.env = { grid_map: selfGrid };

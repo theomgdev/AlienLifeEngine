@@ -6,6 +6,7 @@ const Directions = require("../Organism/Directions");
 class Renderer {
     constructor(canvas_id, container_id, cell_size) {
         this.cell_size = cell_size;
+        this.container_id = container_id;
         this.canvas = document.getElementById(canvas_id);
         this.ctx = this.canvas.getContext("2d");
         this.fillWindow(container_id)
@@ -32,10 +33,40 @@ class Renderer {
         this.ctx.fillRect(0, 0, this.height, this.width);
     }
 
-    renderFullGrid(grid) {
-        for (var col of grid) {
-            for (var cell of col){
-                this.renderCell(cell);
+    /**
+     * Repaint every square from the grid's state mirror.
+     *
+     * One fill for the background, then a rect only where a square is not empty.
+     * Per-square fillRect over the whole grid measured 3.5 seconds on a
+     * 1000x10000 world -- enough to hang the tab on every resize -- and nearly
+     * all of that work painted empty squares the background already covers.
+     *
+     * Reads ids rather than cell objects, and carries one reusable stub for the
+     * draw calls, so a repaint neither materialises the lazy cell objects nor
+     * allocates per square. A square's x/y follow from its position, which is
+     * all a state's render() needs.
+     */
+    renderFullGrid(grid_map) {
+        const cols = grid_map.cols, rows = grid_map.rows;
+        const ids = grid_map.state_ids;
+        const size = this.cell_size;
+        const empty_id = CellStates.empty.id;
+
+        this.ctx.fillStyle = CellStates.empty.color;
+        this.ctx.fillRect(0, 0, cols * size, rows * size);
+
+        const stub = this._full_stub || (this._full_stub = { x: 0, y: 0, col: 0, row: 0 });
+        const by_id = CellStates.by_id;
+        for (let r = 0; r < rows; r++) {
+            const rowOff = r * cols;
+            stub.row = r;
+            stub.y = r * size;
+            for (let c = 0; c < cols; c++) {
+                const id = ids[rowOff + c];
+                if (id === empty_id) continue;
+                stub.col = c;
+                stub.x = c * size;
+                by_id[id].render(this.ctx, stub, size);
             }
         }
     }

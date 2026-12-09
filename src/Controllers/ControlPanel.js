@@ -228,19 +228,24 @@ class ControlPanel {
         $('#resize').click(function() {
             if (!confirm('The current environment will be lost. Proceed?'))
                 return;
-            var cell_size = $('#cell-size').val();
+            // Parsed, not taken raw: .val() yields strings, and the grid maths
+            // multiplies these to size the canvas, where "10000" * "3" silently
+            // becomes a concatenation rather than a product.
+            var cell_size = parseInt($('#cell-size').val(), 10);
             var fill_window = $('#fill-window').is(":checked");
             if (fill_window) {
                 this.engine.env.resizeFillWindow(cell_size);
             }
             else {
-                var cols = $('#col-input').val();
-                var rows = $('#row-input').val();
+                var cols = parseInt($('#col-input').val(), 10);
+                var rows = parseInt($('#row-input').val(), 10);
                 this.engine.env.resizeGridColRow(cell_size, cols, rows);
             }
             this.engine.env.reset(false);
             this.stats_panel.reset();
-            
+            // A resized world needs the view recentred, or a grid larger than the
+            // viewport leaves the user looking at an empty corner.
+            this.env_controller.resetView();
         }.bind(this));
 
         $('#auto-reset').change(function() {
