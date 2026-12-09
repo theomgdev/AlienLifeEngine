@@ -7,22 +7,39 @@
 // only the closest observation ever won. Here every eye contributes its own
 // channels and the body's internal state is perceivable too.
 //
-// Channel layout (default 14 channels):
+// Channel layout (default 18 channels):
 //   0..3   per-eye threat/food valence   (what the eye sees, signed)
 //   4..7   per-eye proximity             (1 = touching, 0 = nothing in range)
-//   8      hunger        food_collected / foodNeeded()   -> 0..1
-//   9      integrity     1 - damage / maxHealth()        -> 0..1
-//                        maxHealth is cells + carried food, so a full body
-//                        reads tougher than a hungry one of the same size
-//   10     age           lifetime / lifespan()           -> 0..1
-//   11     random drive  stochastic noise in [-1, 1]     -> spontaneous exploration
-//   12     own column    position across the world       -> -1 left edge, +1 right
-//   13     own row       position down the world         -> -1 top edge, +1 bottom
+//   8      vitality      health / maxHealth()            -> 0..1
+//                        health is one bar: hunger, toughness and readiness to
+//                        breed are the same number, so one channel carries all
+//                        three. Near 1 means both well-fed and about to give
+//                        birth; near 0 means starving and one hit from death.
+//   9      age           lifetime / lifespan()           -> 0..1
+//   10     random drive  stochastic noise in [-1, 1]     -> spontaneous exploration
+//   11     own column    position across the world       -> -1 left edge, +1 right
+//   12     own row       position down the world         -> -1 top edge, +1 bottom
+//   13     touch front   mean valence of what is against the body, ahead
+//   14     touch right   ... to its right
+//   15     touch rear    ... behind it
+//   16     touch left    ... to its left
 //
 // Valence is a hand-set prior on cell types, NOT a decision: it tells the brain
 // *what* is there in one number, and the evolved weights decide what to do about it.
 // Sign carries the obvious physics (killer hurts, food feeds); everything else is
 // near zero so evolution is free to assign meaning.
+//
+// Touch uses the SAME valence table as sight, so "killer" means the same thing to
+// both senses and a lineage can transfer what a value means from one to the other.
+// The difference is range and certainty: an eye reports one ray out to lookRange
+// and can be fooled by distance, while touch reports the body's actual perimeter
+// at distance zero. Sight is for approach, touch is for contact -- which is
+// exactly what a body needs to escape a corner it cannot see out of.
+//
+// The four readings are body-relative (front = the way the body faces), not
+// world-relative, so a weight that means "something solid ahead" keeps meaning
+// that after the body turns. World-relative touch would force the brain to learn
+// four rotations of the same rule.
 //
 // One exception is load-bearing: when seeThroughSelf is off, an eye staring into
 // its own body reports a mild negative instead of nothing, so an occluded eye is
@@ -42,7 +59,12 @@ const Hyperparams = require('../../Hyperparameters');
 const RNG = require('../../Utils/RNG');
 
 const MAX_EYES = 4;
-const CHANNELS = 14;
+const CHANNELS = 17;
+
+// Touch channel base, and the four body-relative sides in rotation order:
+// front, right, rear, left. Index with ((side + rotation) & 3) to go from a
+// body-relative side to a world direction.
+const TOUCH_BASE = 13;
 
 // cell type -> valence prior
 const VALENCE = {
@@ -56,6 +78,28 @@ const VALENCE = {
     eye: -0.1,
 };
 
+// Valence indexed by state id, so touch can score a square straight from the
+// grid's typed-array mirror without touching the cell object behind it. Built
+// once from the same table sight uses, so the two senses cannot drift apart.
+const VALENCE_BY_ID = new Float32Array(CellStates.all.length);
+for (let i = 0; i < CellStates.all.length; i++) {
+    const v = VALENCE[CellStates.all[i].name];
+    VALENCE_BY_ID[i] = v === undefined ? 0 : v;
+}
+
+const EMPTY_ID = CellStates.empty.id;
+
+// Body-relative side offsets per rotation, flattened as
+// [frontC, frontR, rightC, rightR, rearC, rearR, leftC, leftR].
+// Row index is the body's rotation (Directions.up..left), so the facing-to-world
+// mapping is a table lookup instead of arithmetic per square.
+const TOUCH_OFFSETS = [
+    [0, -1, 1, 0, 0, 1, -1, 0],   // facing up:    front=N right=E rear=S left=W
+    [1, 0, 0, 1, -1, 0, 0, -1],   // facing right: front=E right=S rear=W left=N
+    [0, 1, -1, 0, 0, -1, 1, 0],   // facing down:  front=S right=W rear=N left=E
+    [-1, 0, 0, -1, 1, 0, 0, 1],   // facing left:  front=W right=N rear=E left=S
+];
+
 // Your own body blocking your own eye, when seeThroughSelf is off. It is not a
 // threat, it is a wasted eye: mildly negative so evolution feels a reason to
 // keep sightlines clear and shape a better body geometry, but far weaker than a
@@ -65,6 +109,13 @@ const SELF_OCCLUSION_VALENCE = -0.25;
 const SensoryVector = {
     CHANNELS,
     MAX_EYES,
+    TOUCH_BASE,
+
+    // Measurement hook: lets the controlled cost harness exercise build() with
+    // the touch walk on and off over ONE fixed population, which is the only way
+    // to price it without the ecology moving underneath the number. Always true
+    // in the running engine.
+    TOUCH_ENABLED: true,
 
     _buf: new Float32Array(CHANNELS),
 
@@ -108,20 +159,19 @@ const SensoryVector = {
         }
 
         // internal state — an organism that cannot feel its own hunger cannot
-        // trade off foraging against fleeing
-        const needed = org.foodNeeded();
-        v[8] = needed > 0 ? Math.min(1, org.food_collected / needed) : 0;
-        const maxHp = org.maxHealth();
-        v[9] = maxHp > 0 ? Math.max(0, 1 - org.damage / maxHp) : 0;
+        // trade off foraging against fleeing. One bar covers it: health is
+        // hunger, toughness and breeding readiness at once.
+        const cap = org.maxHealth();
+        v[8] = cap > 0 ? Math.min(1, Math.max(0, org.health / cap)) : 0;
         const span = org.lifespan();
-        v[10] = span > 0 ? Math.min(1, org.lifetime / span) : 0;
+        v[9] = span > 0 ? Math.min(1, org.lifetime / span) : 0;
 
         // Endogenous stochastic signal in [-1, 1].
         // Gives evolution a random drive: if Win connects to this channel,
         // the creature can generate spontaneous exploratory wander, break
         // deadlocks or symmetries, or produce randomized patrol paths without
         // needing external stimulus. If Win evolves to 0, it is ignored.
-        v[11] = RNG.random() * 2 - 1;
+        v[10] = RNG.random() * 2 - 1;
 
         // Where the body is, in a frame every mind shares. Scaled to [-1, 1]
         // across the world rather than given in cells, so the same weights mean
@@ -131,11 +181,106 @@ const SensoryVector = {
         // evolved in.
         const grid = org.env && org.env.grid_map;
         if (grid && grid.cols > 1 && grid.rows > 1) {
-            v[12] = (org.c / (grid.cols - 1)) * 2 - 1;
-            v[13] = (org.r / (grid.rows - 1)) * 2 - 1;
+            v[11] = (org.c / (grid.cols - 1)) * 2 - 1;
+            v[12] = (org.r / (grid.rows - 1)) * 2 - 1;
         }
 
+        if (grid && this.TOUCH_ENABLED && grid.state_ids) this._touch(org, grid, v);
+
         return v;
+    },
+
+    /**
+     * Fill the four body-relative touch channels.
+     *
+     * Walks the body once and, for each cell, scores the four orthogonal squares
+     * around it, accumulating into the side those squares lie on relative to the
+     * body's facing. Squares covered by this organism's own cells are skipped --
+     * the inside of a body is not something it can touch, and counting it would
+     * drown the signal in self-contact for anything bigger than one cell.
+     *
+     * Cost is why it reads the state-id mirror: an empty square is one
+     * typed-array read and one table lookup with no GridCell dereference, which
+     * is the common case (measured 75% of perimeter squares). Only an occupied
+     * square costs a pointer hop, and only to ask whether we own it -- cheaper
+     * than an anatomy-local lookup, which is a linear scan over the body and
+     * would make the whole sense quadratic in cell count.
+     *
+     * The four sides are unrolled rather than looped over a direction index. The
+     * loop form measured 103 ns/call against a 16 ns body walk, so nearly all of
+     * it was per-square branching and side dispatch rather than the grid reads;
+     * unrolling hoists the rotation-dependent offsets and the side bindings out
+     * of the inner work entirely.
+     */
+    _touch(org, grid, v) {
+        const cells = org.anatomy.cells;
+        const n = cells.length;
+        const rotation = org.rotation;
+        const cols = grid.cols, rows = grid.rows;
+        const ids = grid.state_ids;
+        const rowsGrid = grid.grid;
+        const empty_id = EMPTY_ID;
+
+        // Body-relative side -> world offset, resolved once for this rotation.
+        // Row r of TOUCH_OFFSETS holds [frontC, frontR, rightC, rightR, ...].
+        const off = TOUCH_OFFSETS[rotation];
+        const fc = off[0], fr = off[1], rc = off[2], rr = off[3];
+        const bc_ = off[4], br_ = off[5], lc = off[6], lr = off[7];
+
+        let s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+        let c0 = 0, c1 = 0, c2 = 0, c3 = 0;
+
+        for (let i = 0; i < n; i++) {
+            const cell = cells[i];
+            const lcol = cell.loc_col, lrow = cell.loc_row;
+            // Inline rotation: the same mapping BodyCell.rotatedCol/Row apply,
+            // without two method calls per cell.
+            let dc, dr;
+            if (rotation === 0) { dc = lcol; dr = lrow; }
+            else if (rotation === 1) { dc = -lrow; dr = lcol; }
+            else if (rotation === 2) { dc = -lcol; dr = -lrow; }
+            else { dc = lrow; dr = -lcol; }
+            const bc = org.c + dc, br = org.r + dr;
+
+            let tc, tr, id;
+
+            tc = bc + fc; tr = br + fr;
+            if (tc >= 0 && tr >= 0 && tc < cols && tr < rows) {
+                id = ids[tr * cols + tc];
+                if (id === empty_id || rowsGrid[tc][tr].owner !== org) {
+                    s0 += VALENCE_BY_ID[id]; c0++;
+                }
+            }
+
+            tc = bc + rc; tr = br + rr;
+            if (tc >= 0 && tr >= 0 && tc < cols && tr < rows) {
+                id = ids[tr * cols + tc];
+                if (id === empty_id || rowsGrid[tc][tr].owner !== org) {
+                    s1 += VALENCE_BY_ID[id]; c1++;
+                }
+            }
+
+            tc = bc + bc_; tr = br + br_;
+            if (tc >= 0 && tr >= 0 && tc < cols && tr < rows) {
+                id = ids[tr * cols + tc];
+                if (id === empty_id || rowsGrid[tc][tr].owner !== org) {
+                    s2 += VALENCE_BY_ID[id]; c2++;
+                }
+            }
+
+            tc = bc + lc; tr = br + lr;
+            if (tc >= 0 && tr >= 0 && tc < cols && tr < rows) {
+                id = ids[tr * cols + tc];
+                if (id === empty_id || rowsGrid[tc][tr].owner !== org) {
+                    s3 += VALENCE_BY_ID[id]; c3++;
+                }
+            }
+        }
+
+        v[TOUCH_BASE] = c0 > 0 ? s0 / c0 : 0;
+        v[TOUCH_BASE + 1] = c1 > 0 ? s1 / c1 : 0;
+        v[TOUCH_BASE + 2] = c2 > 0 ? s2 / c2 : 0;
+        v[TOUCH_BASE + 3] = c3 > 0 ? s3 / c3 : 0;
     },
 };
 

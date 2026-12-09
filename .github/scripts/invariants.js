@@ -149,7 +149,7 @@ check('MAX_EYES leaves room for valence + proximity pairs',
             env.brain_arena.randomize(o.brain.slot, RNG);
         }
         o.lifespan = () => 1e9;
-        o.foodNeeded = () => 1e9;
+        o.maxHealth = () => 1e9;
         orgs.push(o);
     }
 
@@ -535,13 +535,13 @@ check('MAX_EYES leaves room for valence + proximity pairs',
 // constant, or not shared between them, it could not coordinate anything.
 {
     const SensoryVector = r('src/Organism/Perception/SensoryVector');
-    const COL = 12, ROW = 13;
+    const COL = 11, ROW = 12;
 
     const at = (c, r_, cols = 101, rows = 101) => {
         const org = {
-            c, r: r_, observations: [], food_collected: 0, damage: 0, lifetime: 0,
+            c, r: r_, observations: [], health: 5, lifetime: 0, rotation: 0,
             anatomy: { cells: [] },
-            foodNeeded: () => 10, maxHealth: () => 10, lifespan: () => 100,
+            maxHealth: () => 10, lifespan: () => 100,
             env: { grid_map: { cols, rows } },
         };
         // The buffer is reused between calls, so read the channels out now.
@@ -623,58 +623,186 @@ check('MAX_EYES leaves room for valence + proximity pairs',
         wants.every((re) => re.test(built)));
 }
 
-// --- carried food is part of a body's toughness ---------------------------
-// maxHealth is cells + food_collected, so a loaded body survives hits a hungry
-// one of the same size does not. What stops that being a runaway is the food
-// economy rather than a clamp: update() reproduces as soon as food reaches
-// foodNeeded(), and reproduce() spends the lot, so the bonus is bounded by
-// foodNeeded() and resets at every birth.
+// --- health is a bar: start at cells, cap at double, birth costs half ------
+// The whole mechanic is one number. Eating raises it, harm lowers it, reaching
+// the cap spends half of it on a child. These checks pin the three positions on
+// that bar, because a regression here is silent: the world still runs, it just
+// stops being a survival economy.
 {
     const Organism = r('src/Organism/Organism');
+    const mk = (nCells, eyes = false) => {
+        const o = Object.create(Organism.prototype);
+        o.anatomy = { cells: new Array(nCells).fill(0).map((_, i) => i), has_eyes: eyes };
+        o.health = o.baseHealth();
+        o.living = true;
+        return o;
+    };
+
+    const o = mk(4);
+    check('a body starts at its cell count',
+        o.health === 4, `health=${o.health} cells=4`);
+    check('the cap is twice the cell count',
+        o.maxHealth() === 8, `cap=${o.maxHealth()}`);
+    check('the floor is half the cap',
+        o.baseHealth() * 2 === o.maxHealth(),
+        `floor=${o.baseHealth()} cap=${o.maxHealth()}`);
+
+    // Eating heals toward the cap and must not exceed it.
+    let births = 0;
+    o.reproduce = () => { births++; o.health = o.baseHealth(); };
+    for (let i = 0; i < 4; i++) o.feed();
+    check('feeding never carries health past the cap',
+        o.health <= o.maxHealth(), `health=${o.health} cap=${o.maxHealth()}`);
+    check('reaching the cap gives birth',
+        births === 1, `births=${births}`);
+    check('a birth leaves the parent at its floor, not at zero',
+        o.health === o.baseHealth(), `health=${o.health} floor=${o.baseHealth()}`);
+
+    // Harm is survivable exactly in proportion to how fed the body is. This is
+    // the pair that makes the mechanic a mechanic rather than a renamed counter.
+    const hungry = mk(3);
+    let hHits = 0;
+    hungry.die = () => { hungry.living = false; };
+    while (hungry.living && hHits < 99) { hungry.harm(); hHits++; }
+    const fed = mk(3);
+    fed.health = fed.maxHealth();
+    let fHits = 0;
+    fed.die = () => { fed.living = false; };
+    while (fed.living && fHits < 99) { fed.harm(); fHits++; }
+    check('a fed body survives strictly more hits than a hungry one',
+        fHits > hHits, `hungry died on ${hHits}, fed on ${fHits}`);
+    check('a newborn takes its cell count in hits, not one',
+        hHits === 3, `died on hit ${hHits} with 3 cells`);
+
+    // Feeding undoes a wound: the thing a derived-from-food cap could not do.
+    const hurt = mk(4);
+    hurt.health = hurt.maxHealth();
+    hurt.harm(); hurt.harm();
+    const wounded = hurt.health;
+    hurt.reproduce = () => { hurt.health = hurt.baseHealth(); };
+    hurt.feed();
+    check('feeding heals a wound',
+        hurt.health > wounded, `${wounded} -> ${hurt.health}`);
+
+    // Eyes are paid for out of the cap, so sight is not free -- and the floor
+    // still has to be reachable or a sighted lineage could never breed.
+    const sighted = mk(4, true);
+    const blind = mk(4, false);
+    check('a sighted body is never capped below its own floor',
+        sighted.maxHealth() >= sighted.baseHealth(),
+        `cap=${sighted.maxHealth()} floor=${sighted.baseHealth()}`);
+    check('eye upkeep comes out of the cap, never raises it',
+        sighted.maxHealth() <= blind.maxHealth(),
+        `sighted=${sighted.maxHealth()} blind=${blind.maxHealth()}`);
+
+    // instaKill must still one-shot, or the setting silently stops working.
+    const ik = mk(9);
+    ik.die = () => { ik.living = false; };
+    const wasInsta = Hyperparams.instaKill;
+    Hyperparams.instaKill = true;
+    ik.harm();
+    Hyperparams.instaKill = wasInsta;
+    check('instaKill still kills in one hit regardless of health',
+        !ik.living, `living=${ik.living}`);
+
+    // There must be exactly one place health rises. A second reproduce() trigger
+    // in update() would fire every tick for a body parked at its cap.
+    const srcOrg = require('fs').readFileSync(path.join(ROOT, 'src/Organism/Organism.js'), 'utf8');
+    const updateBody = srcOrg.slice(srcOrg.indexOf('    update() {'));
+    check('update() does not independently trigger reproduction',
+        !/this\.reproduce\(\)/.test(updateBody));
+
+    // The checks above stub reproduce() to count births, so they cannot see what
+    // the real one does to the parent. Assert the engine's own path: a birth must
+    // leave the parent at its floor and must not be a subtraction, which is how
+    // the previous rule let the counter drift below zero.
+    const reproBody = srcOrg.slice(srcOrg.indexOf('    reproduce()'), srcOrg.indexOf('    mutate()'));
+    check('the real reproduce() resets the parent to its floor',
+        /this\.health\s*=\s*this\.baseHealth\(\)\s*;/.test(reproBody));
+    check('a birth assigns the floor rather than subtracting a cost',
+        !/this\.health\s*-=/.test(reproBody));
+}
+
+// --- touch: four body-relative contact channels ---------------------------
+// The sense reports the body's own perimeter, relative to its facing, using the
+// same valence table as sight. Body-relative is the load-bearing part: a
+// world-relative reading would force a brain to learn four rotations of one
+// rule, and the bug it hides is a handedness flip that stays invisible under a
+// symmetric stimulus.
+{
+    const SensoryVector = r('src/Organism/Perception/SensoryVector');
+    const Organism = r('src/Organism/Organism');
+    const T = SensoryVector.TOUCH_BASE;
+
+    check('touch has four channels inside the sense vector',
+        T + 4 === SensoryVector.CHANNELS,
+        `base=${T} channels=${SensoryVector.CHANNELS}`);
+    check('the brain is built for exactly the senses that exist',
+        shape.sense_n === SensoryVector.CHANNELS,
+        `sense_n=${shape.sense_n} channels=${SensoryVector.CHANNELS}`);
+
+    // A 40x40 stub grid with one killer due EAST of a single-cell body. One
+    // asymmetric stimulus is what makes a handedness error visible.
+    const cols = 40, rows = 40;
+    const ids = new Uint8Array(cols * rows).fill(CellStates.empty.id);
+    const foreign = { owner: null, state: CellStates.killer };
+    const grid = {
+        cols, rows, state_ids: ids,
+        grid: new Proxy({}, { get: () => new Proxy({}, { get: () => foreign }) }),
+    };
+    ids[20 * cols + 21] = CellStates.killer.id;
+
     const org = Object.create(Organism.prototype);
-    org.anatomy = { cells: [1, 2, 3, 4], has_eyes: false };
+    org.anatomy = { cells: [{ loc_col: 0, loc_row: 0 }], has_eyes: true, is_mover: true };
+    org.c = 20; org.r = 20; org.health = 2; org.lifetime = 0;
+    org.env = { grid_map: grid };
+    org.observations = [];
 
-    org.food_collected = 0;
-    const hungry = org.maxHealth();
-    org.food_collected = 3;
-    const fed = org.maxHealth();
-    check('a fed body is tougher than a hungry one of the same size',
-        fed > hungry, `${hungry} -> ${fed}`);
-    check('an empty body is still exactly as tough as its cell count',
-        hungry === org.anatomy.cells.length, `${hungry} vs ${org.anatomy.cells.length}`);
+    // Facing up, east is the body's right; each quarter turn moves the stimulus
+    // one side backwards through [front, right, rear, left].
+    const expect = { 0: 1, 1: 0, 2: 3, 3: 2 };   // rotation -> channel offset
+    let ok = true;
+    const detail = [];
+    for (let rot = 0; rot < 4; rot++) {
+        org.rotation = rot;
+        const v = SensoryVector.build(org, []);
+        const hit = [v[T], v[T + 1], v[T + 2], v[T + 3]].findIndex((x) => x < -0.5);
+        detail.push(`rot${rot}:${hit}`);
+        if (hit !== expect[rot]) ok = false;
+    }
+    check('touch is body-relative with the correct handedness',
+        ok, `${detail.join(' ')} (expected rot0:1 rot1:0 rot2:3 rot3:2)`);
 
-    // The ceiling: a body cannot carry more than foodNeeded() before update()
-    // spends it on a child, so toughness tops out near double and cannot drift.
-    org.food_collected = org.foodNeeded();
-    check('toughness is bounded by the food a body can hold before giving birth',
-        org.maxHealth() <= 2 * org.anatomy.cells.length + Hyperparams.sightedFoodCost,
-        `full ${org.maxHealth()} vs ${org.anatomy.cells.length} cells`);
+    // Sight and touch must read the same table, or a lineage cannot transfer
+    // what a value means from one sense to the other.
+    org.rotation = 0;
+    const vv = SensoryVector.build(org, []);
+    check('touch scores a killer at the same valence sight gives it',
+        Math.abs(vv[T + 1] - (-1.0)) < 1e-6, `touch right=${vv[T + 1]}`);
 
-    // Scaling: the bonus rides on cells.length through foodNeeded(), so a big
-    // body and a small one sit in the same relative place. This is why the rule
-    // changes survival and not body size, and the comment in Organism says so.
-    const small = Object.create(Organism.prototype);
-    small.anatomy = { cells: [1, 2], has_eyes: false };
-    small.food_collected = small.foodNeeded();
-    const big = Object.create(Organism.prototype);
-    big.anatomy = { cells: [1, 2, 3, 4, 5, 6, 7, 8], has_eyes: false };
-    big.food_collected = big.foodNeeded();
-    const ratio = (o) => o.maxHealth() / o.anatomy.cells.length;
-    check('a full body gains the same proportional toughness at any size',
-        Math.abs(ratio(small) - ratio(big)) < 1e-9,
-        `small x${ratio(small).toFixed(2)} vs big x${ratio(big).toFixed(2)}`);
-
-    // The integrity sense divides by maxHealth, so it must stay in range for a
-    // mother who spent her food on a child while carrying damage.
-    const spent = Object.create(Organism.prototype);
-    spent.anatomy = { cells: [1, 2, 3], has_eyes: false, is_mover: false };
-    spent.food_collected = 0;
-    spent.damage = 99;
-    spent.lifetime = 1;
-    const maxHp = spent.maxHealth();
-    const integrity = maxHp > 0 ? Math.max(0, 1 - spent.damage / maxHp) : 0;
-    check('integrity stays in range for a body damaged past its own cap',
-        integrity >= 0 && integrity <= 1, `integrity ${integrity}`);
+    // Own cells are interior faces, not contacts. Without this a long body
+    // drowns its own signal in self-contact.
+    const line = Object.create(Organism.prototype);
+    line.anatomy = {
+        cells: [{ loc_col: 0, loc_row: 0 }, { loc_col: 1, loc_row: 0 }, { loc_col: -1, loc_row: 0 }],
+        has_eyes: true, is_mover: true,
+    };
+    const selfCell = { owner: line, state: CellStates.mouth };
+    const selfIds = new Uint8Array(cols * rows).fill(CellStates.empty.id);
+    const selfGrid = {
+        cols, rows, state_ids: selfIds,
+        grid: new Proxy({}, { get: () => new Proxy({}, { get: () => selfCell }) }),
+    };
+    line.c = 20; line.r = 20; line.rotation = 0; line.health = 3; line.lifetime = 0;
+    line.env = { grid_map: selfGrid };
+    line.observations = [];
+    for (const [c, r_] of [[20, 20], [21, 20], [19, 20]]) {
+        selfIds[r_ * cols + c] = CellStates.mouth.id;
+    }
+    const vl = SensoryVector.build(line, []);
+    check('a body does not feel its own cells',
+        vl[T] === 0 && vl[T + 1] === 0 && vl[T + 2] === 0 && vl[T + 3] === 0,
+        `front=${vl[T]} right=${vl[T + 1]} rear=${vl[T + 2]} left=${vl[T + 3]}`);
 }
 
 console.log('');
