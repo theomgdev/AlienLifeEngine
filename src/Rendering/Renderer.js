@@ -13,6 +13,13 @@ class Renderer {
 		this.height = this.canvas.height;
         this.width = this.canvas.width;
         this.cells_to_render = new Set();
+        // Squares marked for repaint by position rather than by object, so a grid
+        // write in the tick loop costs one integer instead of a materialised cell.
+        this.indices_to_render = new Set();
+        // The grid being drawn. Packing an index needs its column count, and
+        // keeping a copy of that count here would be a second source of truth
+        // that every resize path has to remember to update.
+        this.grid_map = null;
         this.cells_to_highlight = new Set();
         this.highlighted_cells = new Set();
     }
@@ -160,6 +167,25 @@ class Renderer {
             this.renderCell(cell);
         }
         this.cells_to_render.clear();
+        // Indices are resolved to cells only now, once per frame, and only for
+        // squares still inside the viewport.
+        if (this.indices_to_render.size > 0) {
+            const grid = this.grid_map;
+            const stride = grid === null ? 0 : grid.cols;
+            for (const idx of this.indices_to_render) {
+                const col = idx % stride, row = (idx - col) / stride;
+                if (!this.inViewColRow(col, row)) continue;
+                const cell = grid ? grid.cellAt(col, row) : null;
+                if (cell !== null) this.renderCell(cell);
+            }
+            this.indices_to_render.clear();
+        }
+    }
+
+    /** Viewport test in grid coordinates, so a cull needs no cell object. */
+    inViewColRow(col, row) {
+        const size = this.cell_size;
+        return this.inView(col * size, row * size, size);
     }
 
     /**
@@ -332,6 +358,22 @@ class Renderer {
             this.cells_to_highlight.add(cell);
         }
         this.cells_to_render.add(cell);
+    }
+
+    /**
+     * Mark a square for repainting by position, without materialising its cell.
+     *
+     * Grid writes go through here. Asking the grid for a cell object just to put
+     * it in the render set allocated on every write in the tick loop, which the
+     * headless path avoided entirely -- that is most of why the same world ran
+     * several times faster in node than in the browser. The object is only needed
+     * when the square is actually painted, so the set holds packed indices and
+     * renderCells resolves them once per frame.
+     */
+    addIndexToRender(col, row) {
+        const grid = this.grid_map;
+        if (grid === null) return;
+        this.indices_to_render.add(row * grid.cols + col);
     }
 
     renderHighlights() {

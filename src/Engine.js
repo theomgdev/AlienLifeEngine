@@ -20,6 +20,15 @@ const min_render_speed = 60;
 // each slot free is what keeps the tab responsive while fast-forwarding.
 const TICK_BUDGET_SHARE = 0.75;
 
+// Floor under the simulation slot, in milliseconds. The browser clamps a timer
+// to about 4ms, so on a heavy world a budget derived from that interval is
+// smaller than one tick: the scheduler then runs its one guaranteed tick and
+// waits for the next callback, which measured 98% main-thread idle at 22
+// ticks/sec on a world whose ticks cost 9ms. Spending at least this long per
+// callback keeps a heavy world running flat out while still returning to the
+// event loop often enough to stay responsive.
+const MIN_SLOT_MS = 24;
+
 // A timer asked for less than this is clamped by the browser anyway (4ms in a
 // foreground tab, far more when backgrounded), so the scheduler stops asking for
 // a shorter interval and runs several ticks per callback instead.
@@ -106,7 +115,7 @@ class Engine {
         if (elapsed > 250) elapsed = 250;
         this.tick_debt += (this.fps * elapsed) / 1000;
         if (this.tick_debt < 1) return;
-        const deadline = started + Math.max(2, interval * TICK_BUDGET_SHARE);
+        const deadline = started + Math.max(MIN_SLOT_MS, interval * TICK_BUDGET_SHARE);
         // Ticks owed by the clock, so the loop stops at the requested rate even
         // when the budget would allow more: at the 4ms interval floor the
         // deadline alone let a cheap world run three times the asked-for rate.

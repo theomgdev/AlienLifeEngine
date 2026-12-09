@@ -28,6 +28,9 @@ class WorldEnvironment extends Environment{
         this.num_rows = Math.ceil(this.renderer.height / cell_size);
         this.num_cols = Math.ceil(this.renderer.width / cell_size);
         this.grid_map = new GridMap(this.num_cols, this.num_rows, cell_size);
+        // The renderer resolves packed square indices back to cells once per
+        // frame. The grid object survives every resize, so this is set once.
+        this.renderer.grid_map = this.grid_map;
         this.organisms = [];
         this.walls = [];
         this.total_mutability = 0;
@@ -300,12 +303,11 @@ class WorldEnvironment extends Environment{
 
     changeCell(c, r, state, owner) {
         super.changeCell(c, r, state, owner);
-        // Only materialise the cell object if something will actually draw it.
-        // Cells are created on demand now, so asking for one here allocated on
-        // every write in the tick loop -- and in a headless run nothing ever
-        // reads the render set at all.
+        // Marked by position: materialising the cell object here allocated on
+        // every write in the tick loop, which the headless path skipped and the
+        // browser paid. The object is only needed where it is actually painted.
         if (!WorldConfig.headless) {
-            this.renderer.addToRender(this.grid_map.cellAt(c, r));
+            this.renderer.addIndexToRender(c, r);
         }
         if(state == CellStates.wall)
             this.walls.push(this.grid_map.cellAt(c, r));
