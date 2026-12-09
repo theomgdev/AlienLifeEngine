@@ -24,8 +24,11 @@ class ProducerCell extends BodyCell{
             var loc = Hyperparams.growableNeighbors[Math.floor(RNG.random() * Hyperparams.growableNeighbors.length)]
             var loc_c=loc[0];
             var loc_r=loc[1];
-            var cell = env.grid_map.cellAt(real_c+loc_c, real_r+loc_r);
-            if (cell != null && cell.state == CellStates.empty){
+            // Asked through the grid's state mirror: cellAt materialises a cell
+            // object for the square, and a producer asks every tick about a
+            // square that is usually not empty, so the object was built and
+            // thrown away for nothing.
+            if (env.grid_map.stateIdAt(real_c+loc_c, real_r+loc_r) === CellStates.empty.id){
                 env.changeCell(real_c+loc_c, real_r+loc_r, CellStates.food, null);
                 return;
             }
