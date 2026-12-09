@@ -7,12 +7,18 @@ const ColorScheme = require('./Rendering/ColorScheme');
 // at a reasonable speed. If it is above, the simulation interval will be used to update the ui.
 const min_render_speed = 60;
 
-// Milliseconds of simulation the scheduler will run inside one callback before
-// yielding, whatever the requested rate. The browser must get the main thread
-// back to paint and to handle input, and a tick is not interruptible, so this is
-// a budget rather than a guarantee: one tick always runs, and at populations
-// where a single tick costs more than the budget the rate simply falls.
-const TICK_BUDGET_MS = 8;
+// Fraction of each callback the scheduler will spend simulating before yielding.
+// The browser must get the main thread back to paint and handle input, and a
+// tick is not interruptible, so this is a budget rather than a guarantee: one
+// tick always runs, and where a single tick costs more than the budget the rate
+// simply falls.
+//
+// Expressed as a share of the interval rather than a fixed millisecond count,
+// because the interval is what the user's speed choice actually sets. A fixed
+// 8-12ms ceiling silently capped a slider asking for 300 ticks/sec at about 60,
+// which made the top two thirds of the control do nothing. Leaving a quarter of
+// each slot free is what keeps the tab responsive while fast-forwarding.
+const TICK_BUDGET_SHARE = 0.75;
 
 // A timer asked for less than this is clamped by the browser anyway (4ms in a
 // foreground tab, far more when backgrounded), so the scheduler stops asking for
@@ -40,28 +46,26 @@ class Engine {
         // Ticks actually executed, sampled once a second, so the readout reports
         // simulation throughput rather than how often the timer fired.
         this.ticks_this_second = 0;
-        this.tick_rate_last_sample = Date.now();
+        this.tick_rate_last_sample = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
     }
 
     /**
      * Run the simulation at `fps` ticks per second, decoupled from painting.
      *
-     * One tick per timer callback caps throughput at the timer's rate no matter
-     * how cheap a tick is: at a 16.7ms interval a 0.5ms tick leaves the engine
-     * idle 97% of the time, and asking for 1000 fps cannot beat the browser's
-     * ~4ms clamp. The scheduler therefore asks for a coarse interval and runs as
-     * many ticks as fit in TICK_BUDGET_MS, which also means a heavy world
-     * degrades by running fewer ticks rather than by queueing callbacks it can
-     * never finish.
+     * One tick per timer callback caps throughput at the timer's delivery rate,
+     * which is not the rate that was asked for: a 4ms interval is clamped by the
+     * browser and, under load, actually arrives around 70-80 times a second. The
+     * scheduler therefore owes ticks against WALL-CLOCK time rather than against
+     * the nominal interval, and pays as many as fit in its budget -- so a late
+     * callback catches up instead of silently dropping the difference.
      */
     start(fps=60) {
         if (fps <= 0)
             fps = 1;
         this.fps = fps;
         const interval = Math.max(MIN_INTERVAL_MS, 1000 / fps);
-        // Ticks owed per callback to honour the requested rate. Fractional rates
-        // accumulate in tick_debt so slow speeds stay slow and exact.
         this.tick_debt = 0;
+        this.tick_debt_last = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
         this.sim_loop = setInterval(()=>{
             this.updateSimDeltaTime();
             this.runTicks(interval);
@@ -84,9 +88,29 @@ class Engine {
      * Advance the world as far as the requested rate asks and the budget allows.
      */
     runTicks(interval) {
-        this.tick_debt += (this.fps * interval) / 1000;
+        // performance.now rather than Date.now: its millisecond resolution read
+        // zero elapsed between fast callbacks, so the debt never grew, the
+        // "at least one tick" rule carried the loop, and the rate overshot the
+        // slider by running until the deadline instead of to the owed count.
+        const clock = (typeof performance !== 'undefined' && performance.now)
+            ? () => performance.now() : () => Date.now();
+        const started = clock();
+        // Elapsed time, not the requested interval: the browser delivers a 4ms
+        // timer far more slowly than asked, so crediting the nominal interval
+        // owed barely one tick per callback and pinned the rate to the timer's
+        // delivery rate whatever the slider said.
+        let elapsed = started - this.tick_debt_last;
+        this.tick_debt_last = started;
+        // A long stall (a backgrounded tab, a resize) must not bank thousands of
+        // ticks that then run as one unresponsive block.
+        if (elapsed > 250) elapsed = 250;
+        this.tick_debt += (this.fps * elapsed) / 1000;
         if (this.tick_debt < 1) return;
-        const deadline = Date.now() + TICK_BUDGET_MS;
+        const deadline = started + Math.max(2, interval * TICK_BUDGET_SHARE);
+        // Ticks owed by the clock, so the loop stops at the requested rate even
+        // when the budget would allow more: at the 4ms interval floor the
+        // deadline alone let a cheap world run three times the asked-for rate.
+        let owed = Math.floor(this.tick_debt);
         let ran = 0;
         // At least one tick, so the simulation cannot stall outright on a world
         // whose single tick exceeds the whole budget.
@@ -94,13 +118,14 @@ class Engine {
             this.env.update(this.sim_delta_time);
             ran++;
             this.tick_debt--;
-        } while (this.tick_debt >= 1 && Date.now() < deadline);
+            owed--;
+        } while (owed >= 1 && clock() < deadline);
         // Unfinished debt is dropped rather than carried: a world that cannot
         // keep up would otherwise accumulate an unpayable backlog and spend
         // every later callback at the budget ceiling.
         if (this.tick_debt > 1) this.tick_debt = 0;
         this.ticks_this_second += ran;
-        const now = Date.now();
+        const now = clock();
         const sample_ms = now - this.tick_rate_last_sample;
         if (sample_ms >= 1000) {
             this.actual_fps = (this.ticks_this_second * 1000) / sample_ms;
@@ -120,13 +145,20 @@ class Engine {
         this.start(fps);
     }
 
+    /**
+     * Drive the UI on its own timer, for speeds too slow to paint from the sim.
+     *
+     * Clears any previous loop first: this runs on every restart, so a slider
+     * drag through the slow range used to leave one live interval per step, all
+     * of them calling necessaryUpdate on the same engine.
+     */
     setUiLoop() {
-        if (!this.ui_loop) {
-            this.ui_loop = setInterval(()=> {
-                this.updateUIDeltaTime();
-                this.necessaryUpdate();
-            }, 1000/min_render_speed);
-        }
+        if (this.ui_loop != null)
+            clearInterval(this.ui_loop);
+        this.ui_loop = setInterval(()=> {
+            this.updateUIDeltaTime();
+            this.necessaryUpdate();
+        }, 1000/min_render_speed);
     }
 
     updateSimDeltaTime() {
