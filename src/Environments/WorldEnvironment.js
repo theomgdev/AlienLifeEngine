@@ -291,7 +291,13 @@ class WorldEnvironment extends Environment{
 
     changeCell(c, r, state, owner) {
         super.changeCell(c, r, state, owner);
-        this.renderer.addToRender(this.grid_map.cellAt(c, r));
+        // Only materialise the cell object if something will actually draw it.
+        // Cells are created on demand now, so asking for one here allocated on
+        // every write in the tick loop -- and in a headless run nothing ever
+        // reads the render set at all.
+        if (!WorldConfig.headless) {
+            this.renderer.addToRender(this.grid_map.cellAt(c, r));
+        }
         if(state == CellStates.wall)
             this.walls.push(this.grid_map.cellAt(c, r));
     }

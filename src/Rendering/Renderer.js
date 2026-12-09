@@ -18,19 +18,74 @@ class Renderer {
     }
 
     fillWindow(container_id) {
-        this.fillShape($('#'+container_id).height(), $('#'+container_id).width());
+        // The container is the viewport, and it caps the canvas: fillShape is
+        // also called with world dimensions by resizeGridColRow, and a canvas
+        // sized to a large world cannot be allocated at all.
+        this.view_height = $('#'+container_id).height();
+        this.view_width = $('#'+container_id).width();
+        this.fillShape(this.view_height, this.view_width);
     }
 
+    /**
+     * Size the canvas to the VIEWPORT, not to the world.
+     *
+     * A world-sized canvas is what put large worlds out of reach: 1000x10000 at
+     * 3px is 90 Mpx and 343 MB, which the compositor then moves every frame, and
+     * 10000x10000 would need 3.4 GB and simply fails to allocate. A viewport
+     * canvas is 2.9 MB whatever the world measures, so cost follows what is on
+     * screen instead of what exists.
+     *
+     * The world is reached through the camera offset below rather than by making
+     * the surface big enough to hold it.
+     */
     fillShape(height, width) {
-        this.canvas.width = width;
-        this.canvas.height = height;
+        const max_w = Math.min(width, this.view_width || width);
+        const max_h = Math.min(height, this.view_height || height);
+        this.canvas.width = max_w;
+        this.canvas.height = max_h;
         this.height = this.canvas.height;
         this.width = this.canvas.width;
+        // World extent in pixels, which the camera clamps panning against.
+        this.world_width = width;
+        this.world_height = height;
+        if (this.cam_x === undefined) { this.cam_x = 0; this.cam_y = 0; }
+        this.clampCamera();
+    }
+
+    /**
+     * Top-left world pixel the viewport is showing. Clamped so the camera cannot
+     * leave the world, and centred on any axis where the world is smaller than
+     * the viewport.
+     */
+    clampCamera() {
+        const slack_x = this.world_width - this.width;
+        const slack_y = this.world_height - this.height;
+        this.cam_x = slack_x <= 0 ? slack_x / 2 : Math.min(Math.max(this.cam_x, 0), slack_x);
+        this.cam_y = slack_y <= 0 ? slack_y / 2 : Math.min(Math.max(this.cam_y, 0), slack_y);
+    }
+
+    /** Put the camera on a world pixel, centring the viewport there. */
+    lookAt(world_x, world_y) {
+        this.cam_x = world_x - this.width / 2;
+        this.cam_y = world_y - this.height / 2;
+        this.clampCamera();
+    }
+
+    panBy(dx, dy) {
+        this.cam_x += dx;
+        this.cam_y += dy;
+        this.clampCamera();
+    }
+
+    /** Is this world pixel rect inside the viewport at all? */
+    inView(x, y, size) {
+        return x + size > this.cam_x && x < this.cam_x + this.width
+            && y + size > this.cam_y && y < this.cam_y + this.height;
     }
 
     clear() {
         this.ctx.fillStyle = 'white';
-        this.ctx.fillRect(0, 0, this.height, this.width);
+        this.ctx.fillRect(0, 0, this.width, this.height);
     }
 
     /**
@@ -53,20 +108,38 @@ class Renderer {
         const empty_id = CellStates.empty.id;
 
         this.ctx.fillStyle = CellStates.empty.color;
-        this.ctx.fillRect(0, 0, cols * size, rows * size);
+        this.ctx.fillRect(0, 0, this.width, this.height);
 
-        const stub = this._full_stub || (this._full_stub = { x: 0, y: 0, col: 0, row: 0 });
+        // Only the squares the viewport covers. A full-world sweep is unbounded
+        // work for a bounded result: at 1000x10000 it visited ten million
+        // squares to paint the few thousand that can be seen.
+        const c0 = Math.max(0, Math.floor(this.cam_x / size));
+        const r0 = Math.max(0, Math.floor(this.cam_y / size));
+        const c1 = Math.min(cols, Math.ceil((this.cam_x + this.width) / size) + 1);
+        const r1 = Math.min(rows, Math.ceil((this.cam_y + this.height) / size) + 1);
+
+        const stub = this._full_stub
+            || (this._full_stub = { x: 0, y: 0, col: 0, row: 0, cell_owner: null, owner: null, state: null });
         const by_id = CellStates.by_id;
-        for (let r = 0; r < rows; r++) {
+        const objs = grid_map.cells;
+        for (let r = r0; r < r1; r++) {
             const rowOff = r * cols;
             stub.row = r;
-            stub.y = r * size;
-            for (let c = 0; c < cols; c++) {
-                const id = ids[rowOff + c];
+            stub.y = r * size - this.cam_y;
+            for (let c = c0; c < c1; c++) {
+                const idx = rowOff + c;
+                const id = ids[idx];
                 if (id === empty_id) continue;
                 stub.col = c;
-                stub.x = c * size;
-                by_id[id].render(this.ctx, stub, size);
+                stub.x = c * size - this.cam_x;
+                // Occupied squares have a materialised object; the eye's render
+                // reads cell_owner off it to pick a rotation.
+                const obj = objs.get(idx);
+                stub.cell_owner = obj ? obj.cell_owner : null;
+                stub.owner = obj ? obj.owner : null;
+                const state = by_id[id];
+                stub.state = state;
+                state.render(this.ctx, stub, size);
             }
         }
     }
@@ -218,7 +291,22 @@ class Renderer {
     }
 
     renderCell(cell) {
-        cell.state.render(this.ctx, cell, this.cell_size);
+        const size = this.cell_size;
+        // Cell x/y are world pixels; the viewport is a window onto them, so a
+        // cell outside it is not drawn at all rather than drawn off-surface.
+        if (!this.inView(cell.x, cell.y, size)) return;
+        const stub = this._draw_stub
+            || (this._draw_stub = { x: 0, y: 0, col: 0, row: 0, cell_owner: null, owner: null, state: null });
+        stub.x = cell.x - this.cam_x;
+        stub.y = cell.y - this.cam_y;
+        stub.col = cell.col;
+        stub.row = cell.row;
+        // The eye draws itself rotated by its owner's heading, so a stub without
+        // cell_owner throws inside render() and takes the whole tick with it.
+        stub.cell_owner = cell.cell_owner;
+        stub.owner = cell.owner;
+        stub.state = cell.state;
+        cell.state.render(this.ctx, stub, size);
     }
 
     renderOrganism(org) {
@@ -259,7 +347,7 @@ class Renderer {
         this.renderCell(cell);
         this.ctx.fillStyle = color;
         this.ctx.globalAlpha = 0.5;
-        this.ctx.fillRect(cell.x, cell.y, this.cell_size, this.cell_size);
+        this.ctx.fillRect(cell.x - this.cam_x, cell.y - this.cam_y, this.cell_size, this.cell_size);
         this.ctx.globalAlpha = 1;
         this.highlighted_cells.add(cell);
     }

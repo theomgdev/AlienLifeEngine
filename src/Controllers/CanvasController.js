@@ -97,7 +97,9 @@ class CanvasController{
             this.view_x = clientX;
             this.view_y = clientY;
         }
-        var colRow = this.env.grid_map.xyToColRow(this.mouse_x, this.mouse_y);
+        var colRow = this.env.grid_map.xyToColRow(
+            this.mouse_x + (this.env.renderer.cam_x || 0),
+            this.mouse_y + (this.env.renderer.cam_y || 0));
         this.mouse_c = colRow[0];
         this.mouse_r = colRow[1];
         this.cur_cell = this.env.grid_map.cellAt(this.mouse_c, this.mouse_r);

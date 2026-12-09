@@ -63,7 +63,11 @@ class Eye extends CellState {
         var h = size/2 + size/4;
         var w = size/4;
         ctx.translate(cell.x+half, cell.y+half);
-        ctx.rotate((cell.cell_owner.getAbsoluteDirection() * 90) * Math.PI / 180);
+        // An eye on the grid always has an owning body cell, but a repaint may
+        // describe a square without one (a stale render set, a square whose
+        // owner has already died), and an unguarded read takes down the tick.
+        const owner = cell.cell_owner;
+        ctx.rotate(((owner ? owner.getAbsoluteDirection() : 0) * 90) * Math.PI / 180);
         ctx.fillStyle = this.slit_color;
         ctx.fillRect(x, y, w, h);
         ctx.setTransform(1, 0, 0, 1, 0, 0);

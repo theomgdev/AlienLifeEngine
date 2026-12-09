@@ -56,28 +56,24 @@ class EnvironmentController extends CanvasController{
     /**
      * Put the world's middle in the middle of the viewport.
      *
-     * Life begins at the grid's centre (WorldEnvironment.OriginOfLife), so
-     * pinning the canvas to its top-left corner shows an empty region on any
-     * world larger than the viewport -- a 1000x10000 grid at 3px puts the
-     * organisms 1500px right and 15000px down, entirely off screen, and the user
-     * sees a blank canvas and reasonably concludes the simulation is broken.
+     * Life begins at the grid's centre (WorldEnvironment.OriginOfLife), so a
+     * view parked at the world's origin shows empty space on any world larger
+     * than the viewport -- a 1000x10000 grid at 3px puts the organisms 1500px
+     * right and 15000px down, entirely off screen, and the user sees a blank
+     * canvas and reasonably concludes the simulation is broken.
      */
     resetView() {
-        const canvas = this.env.renderer.canvas;
-        const container = $('#' + (this.env.renderer.container_id || 'env'));
-        const view_w = container.width() || canvas.width;
-        const view_h = container.height() || canvas.height;
-        // Negative offsets scroll the canvas so its centre lands on the
-        // viewport's centre; clamped at 0 so a world smaller than the viewport
-        // stays put rather than being pushed away from the corner.
-        const left = Math.min(0, (view_w - canvas.width) / 2);
-        const top = Math.min(0, (view_h - canvas.height) / 2);
+        const renderer = this.env.renderer;
         $('#env-canvas').css('transform', 'scale(1)');
-        $('#env-canvas').css('top', top + 'px');
-        $('#env-canvas').css('left', left + 'px');
+        $('#env-canvas').css('top', '0px');
+        $('#env-canvas').css('left', '0px');
         this.scale = 1;
-        if (this.env.renderer && this.env.renderer.syncOverlayTransform)
-            this.env.renderer.syncOverlayTransform();
+        if (renderer.lookAt) {
+            renderer.lookAt(renderer.world_width / 2, renderer.world_height / 2);
+            this.env.renderFull();
+        }
+        if (renderer && renderer.syncOverlayTransform)
+            renderer.syncOverlayTransform();
     }
 
     /*
@@ -198,10 +194,11 @@ class EnvironmentController extends CanvasController{
         var dx = (this.view_x - this.start_x) * this.scale;
         var dy = (this.view_y - this.start_y) * this.scale;
         if (dx === 0 && dy === 0) return;
-        var cur_top = parseFloat($('#env-canvas').css('top')) || 0;
-        var cur_left = parseFloat($('#env-canvas').css('left')) || 0;
-        $('#env-canvas').css('top', (cur_top + dy) + 'px');
-        $('#env-canvas').css('left', (cur_left + dx) + 'px');
+        // Moves the camera rather than the canvas element: the canvas is only
+        // viewport-sized now, so there is no oversized surface to slide around,
+        // and panning is clamped to the world instead of being unbounded.
+        this.env.renderer.panBy(-dx, -dy);
+        this.env.renderFull();
         this.start_x = this.view_x;
         this.start_y = this.view_y;
         if (this.env.renderer && this.env.renderer.syncOverlayTransform)
