@@ -16,7 +16,11 @@ class Organism {
         this.r = row;
         this.env = env;
         this.lifetime = 0;
-        this.food_collected = 0;
+        // Health is the body's whole economy: eating raises it, harm lowers it,
+        // and a birth spends half of it. Set properly once the anatomy exists --
+        // the constructor runs before any cell is added, so cells.length is 0
+        // here and the real floor is applied by birth() or the editor.
+        this.health = 0;
         this.living = true;
         this.anatomy = new Anatomy(this)
         this.direction = Directions.down; // direction of movement
@@ -29,7 +33,9 @@ class Organism {
         // mutation rate. Inherited and drifting like the rate itself, so
         // protecting a working mind no longer costs anatomical search.
         this.brain_coupling = COUPLING_DEFAULT;
-        this.damage = 0;
+        // Health replaces the old damage counter. A wound is now a subtraction
+        // from a stored bar rather than a tally compared against a derived cap,
+        // which is what lets feeding undo it.
         // Every organism carries a brain. It only gets used once the body has an
         // eye, but it is inherited unconditionally so a lineage that loses its
         // eyes and regains them later keeps the mind it evolved.
@@ -55,36 +61,49 @@ class Organism {
             this.anatomy.addInheritCell(c);
         }
         this.brain.copy(parent.brain);
-    }
-
-    // amount of food required before it can reproduce
-    foodNeeded() {
-        return this.anatomy.cells.length + (this.anatomy.has_eyes ? Hyperparams.sightedFoodCost : 0);
+        // The cells exist now, so the newborn's floor is known. It wakes at half
+        // its cap: alive, able to fight once, and one meal from breeding --
+        // vulnerable the way a newborn should be.
+        this.health = this.baseHealth();
     }
 
     lifespan() {
         return this.anatomy.cells.length * Hyperparams.lifespanMultiplier;
     }
 
-    // Toughness is body plus what the body is carrying. Food is not a permanent
-    // store -- reproduce() spends it all, so this bonus swells as an organism
-    // fills up and collapses the moment it gives birth, which is what keeps the
-    // rule from running away: it is bounded by foodNeeded(), i.e. roughly double
-    // toughness at the fullest and never more.
+    // Health is stored, not derived. A body starts at its cell count, can be fed
+    // up to twice that, and reproduces when it gets there -- which costs half the
+    // bar and leaves it back at its starting strength.
     //
-    // The effect that shows up in the world is survival, not size. Measured over
-    // eight seeds, folding food in carried ~16% more organisms and ~13% more
-    // species; mean body size did not move (3.09 -> 3.06), because the bonus
-    // scales with cells.length through foodNeeded() and so leaves big and small
-    // bodies in the same relative position. Food being worth something beyond
-    // the next birth is the point; bigger bodies are not a consequence of it.
+    // So eating is healing and growth at once, and there is no separate food
+    // counter: one number carries hunger, toughness and readiness to breed. The
+    // natural shape Cahit asked for falls out of that rather than being imposed
+    // on top of it. A newborn is at the bottom of its own range and genuinely
+    // fragile; feeding is what buys both safety and offspring; and a fight does
+    // not merely risk death, it postpones reproduction, because the damage comes
+    // out of the same bar the birth is waiting on.
     //
-    // A body can come out of a birth already past its own cap, since damage
-    // persists while the carried food that was offsetting it is gone. That is
-    // left standing: it reads as the cost of giving birth, harm() kills on the
-    // next hit, and the integrity sense already clamps at zero to say so.
+    // Keeping it as state is also what makes a wound persist. The previous rule
+    // read toughness off carried food, so a body that spent its food on a child
+    // could finish the birth already past its own cap and die to the next touch.
+    // Here the birth sets health to exactly its floor, so the cost of
+    // reproducing is real but never lethal.
+    // Eyes cost upkeep: a sighted body's bar tops out lower, so sight is paid
+    // for in toughness rather than being free. This is the knob that used to sit
+    // on the old food requirement, kept here because it is the same idea -- a
+    // thinking body is more expensive to run -- and because leaving it wired to
+    // nothing would have made it a dead control in the UI.
     maxHealth() {
-        return this.anatomy.cells.length + this.food_collected;
+        const cap = this.anatomy.cells.length * 2
+            - (this.anatomy.has_eyes ? Hyperparams.sightedFoodCost : 0);
+        // Never below the floor, or a sighted body could not exist at all.
+        const floor = this.baseHealth();
+        return cap > floor ? cap : floor;
+    }
+
+    // What a birth costs, and where a newborn starts: half the nominal cap.
+    baseHealth() {
+        return this.anatomy.cells.length;
     }
 
     reproduce() {
@@ -158,7 +177,14 @@ class Organism {
             // measured ~78% failure rate that exhausts the arena in minutes.
             org.brain.detach();
         }
-        Math.max(this.food_collected -= this.foodNeeded(), 0);
+        // The birth costs half the bar whether or not it found room, so a walled-in
+        // parent cannot breed on every tick forever. Assigned rather than
+        // subtracted: the floor is a position on the bar, not an amount, so this
+        // cannot drift below it however the cap is reached.
+        //
+        // (The line this replaces was `Math.max(this.food_collected -= ..., 0)`,
+        // which threw its own clamp away and let the counter go negative.)
+        this.health = this.baseHealth();
     }
 
     mutate() {
@@ -325,11 +351,36 @@ class Organism {
         return true;
     }
 
+    /**
+     * Take one point of damage.
+     *
+     * Health is a bar now, so a hit is survivable exactly when the body has been
+     * eating. One-touch-kill remains available as a setting for anyone who wants
+     * the old lethality.
+     */
     harm() {
-        this.damage++;
-        if (this.damage >= this.maxHealth() || Hyperparams.instaKill) {
+        if (Hyperparams.instaKill) {
+            this.die();
+            return;
+        }
+        this.health--;
+        if (this.health <= 0) {
             this.die();
         }
+    }
+
+    /**
+     * Eat one unit of food: heal toward the cap, and breed on reaching it.
+     *
+     * Called by every mouth that finds food. Reproduction is driven from here
+     * rather than from update() because this is the only place health rises, so
+     * it is the only place the cap can be reached -- checking it anywhere else
+     * would be a second path to the same decision.
+     */
+    feed() {
+        const cap = this.maxHealth();
+        if (this.health < cap) this.health++;
+        if (this.health >= cap) this.reproduce();
     }
 
     die() {
@@ -361,9 +412,10 @@ class Organism {
             this.die();
             return this.living;
         }
-        if (this.food_collected >= this.foodNeeded()) {
-            this.reproduce();
-        }
+        // No reproduce() check here: health only rises in feed(), so that is
+        // where the cap gets noticed. Checking again per tick would be a second
+        // path to the same decision and would fire every tick for a body sitting
+        // at its cap with nowhere to put a child.
         this.observations.length = 0;
         for (var cell of this.anatomy.cells) {
             cell.performFunction();
@@ -471,6 +523,16 @@ class Organism {
         this.observations = [];
         this.anatomy.loadRaw(org.anatomy)
         if (org.brain) this.brain.loadRaw(org.brain);
+        // Pre-health saves carry food_collected and damage instead. The anatomy
+        // is loaded by now, so the bar exists: start them at the floor, nudged by
+        // whatever they had banked, which keeps a well-fed organism well-fed and
+        // a wounded one wounded without inventing a precise equivalence between
+        // two different economies.
+        if (org.health === undefined) {
+            const banked = (org.food_collected || 0) - (org.damage || 0);
+            this.health = this.baseHealth() + banked;
+        }
+        this.health = Math.max(1, Math.min(this.maxHealth(), this.health));
     }
 
 }

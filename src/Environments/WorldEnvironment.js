@@ -241,6 +241,14 @@ class WorldEnvironment extends Environment{
     }
 
     addOrganism(organism) {
+        // Every organism enters the world through here, so this is the one place
+        // that can guarantee a body arrives with health. The constructor cannot:
+        // it runs before any cell is added, so the cell count it would read is
+        // zero. A child already has its floor from inherit(), and a loaded world
+        // its saved value, so only a freshly built body needs filling in --
+        // hence the zero test rather than an unconditional assignment, which
+        // would wipe the health a saved organism was mid-life with.
+        if (!organism.health) organism.health = organism.baseHealth();
         organism.updateGrid();
         this.total_mutability += organism.mutability;
         this.organisms.push(organism);

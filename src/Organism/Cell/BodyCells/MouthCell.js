@@ -20,7 +20,10 @@ class MouthCell extends BodyCell{
             var c = real_c + loc[0], r = real_r + loc[1];
             if (grid.stateIdAt(c, r) !== food_id) continue;
             env.changeCell(c, r, CellStates.empty, null);
-            this.org.food_collected++;
+            // Eating is healing: feed() raises health and births on reaching the
+            // cap, so a mouth no longer fills a separate counter.
+            this.org.feed();
+            if (!this.org.living) return;
         }
     }
 
