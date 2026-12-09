@@ -16,40 +16,48 @@ class EnvironmentController extends CanvasController{
         this.scale = 1;
     }
 
+    /**
+     * Zoom by changing how many world pixels a screen pixel covers.
+     *
+     * A CSS transform cannot do this any more: the canvas is a viewport-sized
+     * window onto the world, so scaling the element magnifies the window itself
+     * rather than showing more world, and shifting top/left fights the camera
+     * for the same job. Zoom therefore changes the cell size and re-aims the
+     * camera so the world point under the cursor stays under the cursor.
+     */
     defineZoomControls() {
-          var scale = 1;
-          var zoom_speed = 0.7;
+          const zoom_speed = 0.7;
           const el = document.querySelector('#env-canvas');
           el.onwheel = function zoom(event) {
             event.preventDefault();
+            const renderer = this.env.renderer;
+            const old_size = renderer.cell_size;
 
-            var sign = Math.sign(event.deltaY);
-          
-            scale *= Math.pow(zoom_speed, sign);
-          
+            const sign = Math.sign(event.deltaY);
+            let scale = this.scale * Math.pow(zoom_speed, sign);
             const MAX = 32;
             const MIN = Math.pow(2, -3);
             scale = Math.min(MAX, Math.max(MIN, scale));
 
-            var cur_top = parseInt($('#env-canvas').css('top'));
-            var cur_left = parseInt($('#env-canvas').css('left'));
-
-            var diff_x = (this.canvas.width/2  - this.mouse_x) * (scale - this.scale);
-            var diff_y = (this.canvas.height/2 - this.mouse_y) * (scale - this.scale);
-
-            $('#env-canvas').css('top', (cur_top+diff_y)+'px');
-            $('#env-canvas').css('left', (cur_left+diff_x)+'px');
-          
-            // Apply scale transform
-            el.style.transform = `scale(${scale})`;
+            // Cell size must stay a whole number of pixels: a fractional size
+            // leaves seams between cells and makes picking disagree with what is
+            // drawn. The requested scale is kept so repeated small wheel steps
+            // still accumulate into a size change.
+            const base = this.base_cell_size || (this.base_cell_size = old_size);
+            const new_size = Math.max(1, Math.round(base * scale));
             this.scale = scale;
-            // The collective overlay is a separate canvas that mirrors this
-            // transform. Sync it here rather than only in render(): zooming while
-            // the simulation is paused produces no render tick, which left the
-            // overlay stuck at the previous scale.
-            if (this.env.renderer && this.env.renderer.syncOverlayTransform)
-                this.env.renderer.syncOverlayTransform();
+            if (new_size === old_size) return;
 
+            // The world point under the cursor, before the zoom.
+            const wx = (renderer.cam_x + this.mouse_x) / old_size;
+            const wy = (renderer.cam_y + this.mouse_y) / old_size;
+
+            this.env.setCellSize(new_size);
+            // Put that same world point back under the cursor.
+            renderer.moveCameraTo(wx * new_size - this.mouse_x, wy * new_size - this.mouse_y);
+
+            if (renderer.syncOverlayTransform)
+                renderer.syncOverlayTransform();
           }.bind(this);
     }
 
@@ -64,10 +72,14 @@ class EnvironmentController extends CanvasController{
      */
     resetView() {
         const renderer = this.env.renderer;
+        // The canvas is the viewport now, so it carries no transform of its own.
         $('#env-canvas').css('transform', 'scale(1)');
         $('#env-canvas').css('top', '0px');
         $('#env-canvas').css('left', '0px');
         this.scale = 1;
+        if (this.base_cell_size && this.base_cell_size !== renderer.cell_size) {
+            this.env.setCellSize(this.base_cell_size);
+        }
         if (renderer.lookAt) {
             renderer.lookAt(renderer.world_width / 2, renderer.world_height / 2);
             this.env.renderFull();
@@ -191,14 +203,14 @@ class EnvironmentController extends CanvasController{
         // Viewport coords, not canvas offsets: see CanvasController.updateMouseLocation.
         if (this.view_x === undefined) return;
         if (this.start_x === undefined) { this.start_x = this.view_x; this.start_y = this.view_y; }
-        var dx = (this.view_x - this.start_x) * this.scale;
-        var dy = (this.view_y - this.start_y) * this.scale;
+        const dx = this.view_x - this.start_x;
+        const dy = this.view_y - this.start_y;
         if (dx === 0 && dy === 0) return;
-        // Moves the camera rather than the canvas element: the canvas is only
-        // viewport-sized now, so there is no oversized surface to slide around,
-        // and panning is clamped to the world instead of being unbounded.
+        // Dragging right must reveal what is to the LEFT, so the camera moves
+        // opposite the cursor. Screen pixels are world pixels here because zoom
+        // changes the cell size rather than scaling the surface, so there is no
+        // scale factor to apply.
         this.env.renderer.panBy(-dx, -dy);
-        this.env.renderFull();
         this.start_x = this.view_x;
         this.start_y = this.view_y;
         if (this.env.renderer && this.env.renderer.syncOverlayTransform)

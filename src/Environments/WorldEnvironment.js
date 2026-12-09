@@ -108,7 +108,16 @@ class WorldEnvironment extends Environment{
             this.renderer.cells_to_render.clear();
             return;
         }
-        this.renderer.renderCells();
+        // A camera move invalidates the whole surface, not individual cells: the
+        // dirty-cell path repaints squares that changed, which after a pan is
+        // none of them while every pixel on screen is wrong.
+        if (this.renderer.view_dirty) {
+            this.renderer.view_dirty = false;
+            this.renderer.cells_to_render.clear();
+            this.renderFull();
+        } else {
+            this.renderer.renderCells();
+        }
         this.renderer.renderHighlights();
         // The collective overlay lives on its own canvas stacked above the grid, so
         // the dirty-cell fast path below stays untouched. Repainting the whole grid
@@ -364,6 +373,27 @@ class WorldEnvironment extends Environment{
         if (reset_life)
             this.OriginOfLife();
         return true;
+    }
+
+    /**
+     * Change how many pixels a cell occupies, keeping the world intact.
+     *
+     * Zoom goes through here rather than through a CSS transform, because the
+     * canvas is a viewport onto the world rather than a picture of it. The grid
+     * keeps its contents: only the pixel coordinates derived from cell size
+     * change, so any already-materialised cell object has to be re-derived.
+     */
+    setCellSize(cell_size) {
+        if (cell_size === this.renderer.cell_size) return;
+        this.renderer.cell_size = cell_size;
+        this.grid_map.cell_size = cell_size;
+        // Materialised cells cache their pixel position, which has just moved.
+        for (const cell of this.grid_map.cells.values()) {
+            cell.x = cell.col * cell_size;
+            cell.y = cell.row * cell_size;
+        }
+        // The world's pixel extent changed, so the camera's limits did too.
+        this.renderer.fillShape(this.num_rows * cell_size, this.num_cols * cell_size);
     }
 
     resizeGridColRow(cell_size, cols, rows) {

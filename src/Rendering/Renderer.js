@@ -49,6 +49,7 @@ class Renderer {
         this.world_width = width;
         this.world_height = height;
         if (this.cam_x === undefined) { this.cam_x = 0; this.cam_y = 0; }
+        this.view_dirty = true;
         this.clampCamera();
     }
 
@@ -64,17 +65,27 @@ class Renderer {
         this.cam_y = slack_y <= 0 ? slack_y / 2 : Math.min(Math.max(this.cam_y, 0), slack_y);
     }
 
+    /**
+     * Aim the camera, and mark the surface stale if it actually moved.
+     *
+     * The staleness test lives here rather than in clampCamera, which runs after
+     * cam_x has already been written and so cannot see where the camera was.
+     */
+    moveCameraTo(x, y) {
+        const px = this.cam_x, py = this.cam_y;
+        this.cam_x = x;
+        this.cam_y = y;
+        this.clampCamera();
+        if (this.cam_x !== px || this.cam_y !== py) this.view_dirty = true;
+    }
+
     /** Put the camera on a world pixel, centring the viewport there. */
     lookAt(world_x, world_y) {
-        this.cam_x = world_x - this.width / 2;
-        this.cam_y = world_y - this.height / 2;
-        this.clampCamera();
+        this.moveCameraTo(world_x - this.width / 2, world_y - this.height / 2);
     }
 
     panBy(dx, dy) {
-        this.cam_x += dx;
-        this.cam_y += dy;
-        this.clampCamera();
+        this.moveCameraTo(this.cam_x + dx, this.cam_y + dy);
     }
 
     /** Is this world pixel rect inside the viewport at all? */
