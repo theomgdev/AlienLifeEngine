@@ -14,6 +14,10 @@ const Hyperparams = {
         this.changeProb = 33;
         this.removeProb = 33;
         
+        // Relative odds of each living cell type when mutation grows or swaps a
+        // cell, or a random organism is built. Equal odds by default.
+        this.cellSpawnWeights = { mouth: 1, producer: 1, killer: 1, armor: 1, eye: 1 };
+
         this.rotationEnabled = true;
 
         this.foodBlocksReproduction = true;

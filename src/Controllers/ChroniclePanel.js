@@ -39,7 +39,8 @@ class ChroniclePanel {
 
     refresh(force = false) {
         const c = this.chronicle;
-        if (!c || !this.open) return;
+        // A closed drawer leaves the tab selected but nobody reading it.
+        if (!c || !this.open || !$('#chronicle.tab').is(':visible')) return;
         if (!force && !c.dirty && c.entries.length === this.last_count) return;
         c.dirty = false;
         this.last_count = c.entries.length;

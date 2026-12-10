@@ -42,7 +42,9 @@ const SpeciesLink = {
      * be opened, so an unopenable name never looks clickable.
      */
     render(name, escape, extra_class) {
-        const safe = escape(name);
+        // The attributes below are single-quoted, which the callers' escapers
+        // leave alone, so a renamed species like O'Brien would cut them short.
+        const safe = escape(name).replace(/'/g, '&#39;');
         if (!this.isOpenable(name)) {
             return extra_class ? `<span class='${extra_class}'>${safe}</span>` : safe;
         }

@@ -4,9 +4,16 @@ const Directions = require("../Organism/Directions");
 
 // Renderer controls access to a canvas. There is one renderer for each canvas
 class Renderer {
-    constructor(canvas_id, container_id, cell_size) {
+    /**
+     * @param viewport  the canvas always fills its container and the world moves
+     *                  inside it, so the empty space around a small or zoomed-out
+     *                  world still takes the pointer. The editor's fixed-size
+     *                  workbench leaves this off.
+     */
+    constructor(canvas_id, container_id, cell_size, viewport=false) {
         this.cell_size = cell_size;
         this.container_id = container_id;
+        this.viewport = viewport;
         this.canvas = document.getElementById(canvas_id);
         this.ctx = this.canvas.getContext("2d");
         this.fillWindow(container_id)
@@ -22,6 +29,15 @@ class Renderer {
         this.grid_map = null;
         this.cells_to_highlight = new Set();
         this.highlighted_cells = new Set();
+        if (viewport && typeof window !== 'undefined')
+            window.addEventListener('resize', () => this.fitViewport());
+    }
+
+    /** Follow the container's size without touching the world. */
+    fitViewport() {
+        this.view_height = $('#'+this.container_id).height();
+        this.view_width = $('#'+this.container_id).width();
+        this.fillShape(this.world_height, this.world_width);
     }
 
     fillWindow(container_id) {
@@ -46,10 +62,11 @@ class Renderer {
      * the surface big enough to hold it.
      */
     fillShape(height, width) {
-        const max_w = Math.min(width, this.view_width || width);
-        const max_h = Math.min(height, this.view_height || height);
-        this.canvas.width = max_w;
-        this.canvas.height = max_h;
+        const max_w = Math.floor(this.viewport ? this.view_width : Math.min(width, this.view_width || width));
+        const max_h = Math.floor(this.viewport ? this.view_height : Math.min(height, this.view_height || height));
+        // Assigning a canvas dimension wipes it even when the value is unchanged.
+        if (this.canvas.width !== max_w) this.canvas.width = max_w;
+        if (this.canvas.height !== max_h) this.canvas.height = max_h;
         this.height = this.canvas.height;
         this.width = this.canvas.width;
         // World extent in pixels, which the camera clamps panning against.
@@ -61,15 +78,32 @@ class Renderer {
     }
 
     /**
-     * Top-left world pixel the viewport is showing. Clamped so the camera cannot
-     * leave the world, and centred on any axis where the world is smaller than
-     * the viewport.
+     * Top-left world pixel the viewport is showing.
+     *
+     * A viewport canvas lets the world travel until half of it, or half the
+     * screen, is still showing: a hard stop at the world's edge would make a
+     * cursor-anchored zoom slide sideways near an edge and leave a zoomed-out
+     * world pinned in place. Otherwise the camera stays inside the world.
+     *
+     * Always a whole pixel. A fractional camera puts every square on a
+     * half-covered pixel edge, and repainting a square then leaves the blended
+     * edge of what was there before as a faint one-pixel outline.
      */
     clampCamera() {
-        const slack_x = this.world_width - this.width;
-        const slack_y = this.world_height - this.height;
-        this.cam_x = slack_x <= 0 ? slack_x / 2 : Math.min(Math.max(this.cam_x, 0), slack_x);
-        this.cam_y = slack_y <= 0 ? slack_y / 2 : Math.min(Math.max(this.cam_y, 0), slack_y);
+        const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+        if (this.viewport) {
+            const keep_x = Math.min(this.world_width, this.width) / 2;
+            const keep_y = Math.min(this.world_height, this.height) / 2;
+            this.cam_x = clamp(this.cam_x, keep_x - this.width, this.world_width - keep_x);
+            this.cam_y = clamp(this.cam_y, keep_y - this.height, this.world_height - keep_y);
+        } else {
+            const slack_x = this.world_width - this.width;
+            const slack_y = this.world_height - this.height;
+            this.cam_x = slack_x <= 0 ? slack_x / 2 : clamp(this.cam_x, 0, slack_x);
+            this.cam_y = slack_y <= 0 ? slack_y / 2 : clamp(this.cam_y, 0, slack_y);
+        }
+        this.cam_x = Math.round(this.cam_x);
+        this.cam_y = Math.round(this.cam_y);
     }
 
     /**
@@ -125,8 +159,15 @@ class Renderer {
         const size = this.cell_size;
         const empty_id = CellStates.empty.id;
 
-        this.ctx.fillStyle = CellStates.empty.color;
+        // The world's own background only where the world is; the space around
+        // it is a shade darker so its edge stays visible when zoomed out.
+        const wx0 = Math.max(0, -this.cam_x), wy0 = Math.max(0, -this.cam_y);
+        const wx1 = Math.min(this.width, this.world_width - this.cam_x);
+        const wy1 = Math.min(this.height, this.world_height - this.cam_y);
+        this.ctx.fillStyle = OUTSIDE_WORLD_COLOR;
         this.ctx.fillRect(0, 0, this.width, this.height);
+        this.ctx.fillStyle = CellStates.empty.color;
+        if (wx1 > wx0 && wy1 > wy0) this.ctx.fillRect(wx0, wy0, wx1 - wx0, wy1 - wy0);
 
         // Only the squares the viewport covers. A full-world sweep is unbounded
         // work for a bounded result: at 1000x10000 it visited ten million
@@ -268,8 +309,9 @@ class Renderer {
         // bilinear upscale: this is what turns tiles into blobs
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
+        // Offset by the camera like every other square on this surface.
         ctx.drawImage(o.buf, 0, 0, tc, tr,
-                      0, 0, tc * field.tile_size * this.cell_size,
+                      -this.cam_x, -this.cam_y, tc * field.tile_size * this.cell_size,
                             tr * field.tile_size * this.cell_size);
     }
 
@@ -415,6 +457,8 @@ class Renderer {
         }
     }
 }
+
+const OUTSIDE_WORLD_COLOR = '#080B0E';
 
 // HSL -> RGB, needed because the overlay writes raw pixels into an ImageData
 // buffer instead of going through ctx.fillStyle colour strings.

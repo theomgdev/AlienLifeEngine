@@ -85,7 +85,7 @@ html, body {
     position: relative;
     top: 0px;
     left: 0px;
-    display: inline-block;
+    display: block;
     image-rendering: pixelated;
     cursor: crosshair;
 }
@@ -852,6 +852,78 @@ input[type="checkbox"].ui-switch:checked::after {
 .cell-legend-type:hover {
     transform: scale(1.15);
     border-color: #ffffff;
+}
+
+.cell-legend-type.selected {
+    border-color: #ffffff;
+    box-shadow: 0 0 0 2px var(--accent-life), 0 2px 6px rgba(0,0,0,0.3);
+}
+
+.cell-legend-type.weightable {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.cell-legend-share {
+    font-size: 9px;
+    font-weight: 700;
+    color: #ffffff;
+    text-shadow: 0 0 3px rgba(0,0,0,0.9), 0 0 1px #000;
+    pointer-events: none;
+}
+
+#cell-weight-editor {
+    padding: 10px 12px;
+    background: rgba(14, 19, 24, 0.6);
+    border: 1px solid var(--card-border);
+    border-radius: var(--radius-md);
+    margin: -4px 0 12px 0;
+}
+
+.cell-weight-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-primary);
+    font-size: 13px;
+}
+
+#cell-weight-swatch {
+    width: 14px;
+    height: 14px;
+    border-radius: 3px;
+    flex-shrink: 0;
+}
+
+#cell-weight-share {
+    margin-left: auto;
+    font-size: 12px;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+}
+
+#cell-weight-desc {
+    font-size: 12px;
+    color: var(--text-secondary);
+    margin: 6px 0 0 0;
+}
+
+#cell-weight-control {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+#cell-weight-slider {
+    flex: 1;
+    min-width: 0;
+}
+
+.cell-weight-end {
+    font-size: 11px;
+    color: var(--text-dim);
 }
 
 .hive-about-hint {
