@@ -158,12 +158,15 @@ class EditorController extends CanvasController{
             FossilRecord.changeSpeciesName(this.env.organism.species, new_name);
         }.bind(this));
 
+        // An emptied field parses to NaN, which would ride into every descendant.
         $('#move-range-edit').change ( function() {
-            this.env.organism.move_range = parseInt($('#move-range-edit').val());
+            const v = parseInt($('#move-range-edit').val());
+            if (Number.isFinite(v)) this.env.organism.move_range = v;
         }.bind(this));
 		
         $('#mutation-rate-edit').change ( function() {
-            this.env.organism.mutability = parseInt($('#mutation-rate-edit').val());
+            const v = parseInt($('#mutation-rate-edit').val());
+            if (Number.isFinite(v)) this.env.organism.mutability = v;
         }.bind(this));
     }
 

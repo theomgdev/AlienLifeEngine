@@ -40,7 +40,6 @@ class ControlPanel {
 
     defineMinMaxControls(){
         this.control_panel_active = false;
-        this.no_hud = false;
         $('#minimize').click ( () => {
             $('.control-panel').removeClass('panel-open').css('display', 'none');
             $('#maximize').removeClass('active');
@@ -84,8 +83,13 @@ class ControlPanel {
 
     defineHotkeys() {
         $('body').keydown( (e) => {
-            let focused = document.activeElement;
-            if (focused.tagName === "INPUT" && focused.type === "text") return;
+            // Ctrl+C, Ctrl+S and friends belong to the browser, not to the tools.
+            if (e.ctrlKey || e.metaKey || e.altKey) return;
+            const focused = document.activeElement;
+            const typing = focused && (focused.isContentEditable || focused.tagName === 'TEXTAREA'
+                || focused.tagName === 'SELECT'
+                || (focused.tagName === 'INPUT' && !/^(checkbox|radio|range|button|submit|file)$/.test(focused.type)));
+            if (typing) return;
             switch (e.key.toLowerCase()) {
                 // hot bar controls
                 case 'a':
@@ -130,25 +134,6 @@ class ControlPanel {
                     break;
                 case 'c':
                     $('#drop-org').click();
-                    break;
-                case 'v': // toggle hud
-                    if (this.no_hud) {
-                        let control_panel_display = this.control_panel_active ? 'grid' : 'none';
-                        let hot_control_display = !this.control_panel_active ? 'block' : 'none';
-                        if (this.control_panel_active && this.tab_id == 'stats') {
-                            this.stats_panel.startAutoRender();
-                        };
-                        $('.control-panel').css('display', control_panel_display);
-                        $('.hot-controls').css('display', hot_control_display);
-                        $('.community-section').css('display', 'block');
-                    }
-                    else {
-                        $('.control-panel').css('display', 'none');
-                        $('.hot-controls').css('display', 'none');
-                        $('.community-section').css('display', 'none');
-                        LoadController.close();
-                    }
-                    this.no_hud = !this.no_hud;
                     break;
                 case 'b':
                     $('#clear-walls').click();
@@ -318,10 +303,10 @@ class ControlPanel {
     defineHyperparameterControls() {
         const panel = this;
         $('#food-prod-prob').change(function() {
-            Hyperparams.foodProdProb = $('#food-prod-prob').val();
+            Hyperparams.foodProdProb = parseFloat($('#food-prod-prob').val()) || 0;
         }.bind(this));
         $('#lifespan-multiplier').change(function() {
-            Hyperparams.lifespanMultiplier = $('#lifespan-multiplier').val();
+            Hyperparams.lifespanMultiplier = parseFloat($('#lifespan-multiplier').val()) || 0;
         }.bind(this));
 
         $('#rot-enabled').change(function() {
@@ -334,13 +319,13 @@ class ControlPanel {
             Hyperparams.kinHarmImmunity = this.checked;
         });
         $('#look-range').change(function() {
-            Hyperparams.lookRange = $('#look-range').val();
+            Hyperparams.lookRange = parseFloat($('#look-range').val()) || 0;
         });
         $('#see-through-self').change(function() {
             Hyperparams.seeThroughSelf = this.checked;
         });
         $('#food-drop-rate').change(function() {
-            Hyperparams.foodDropProb = $('#food-drop-rate').val();
+            Hyperparams.foodDropProb = parseFloat($('#food-drop-rate').val()) || 0;
         });
         $('#sighted-food-cost').change(function() {
             Hyperparams.sightedFoodCost = parseInt($('#sighted-food-cost').val());
@@ -367,13 +352,13 @@ class ControlPanel {
         $('.mut-prob').change( function() {
             switch(this.id){
                 case "add-prob":
-                    Hyperparams.addProb = this.value;
+                    Hyperparams.addProb = parseFloat(this.value) || 0;
                     break;
                 case "change-prob":
-                    Hyperparams.changeProb = this.value;
+                    Hyperparams.changeProb = parseFloat(this.value) || 0;
                     break;
                 case "remove-prob":
-                    Hyperparams.removeProb = this.value;
+                    Hyperparams.removeProb = parseFloat(this.value) || 0;
                     break;
             }
             $('#add-prob').val(Math.floor(Hyperparams.addProb));
@@ -586,12 +571,18 @@ class ControlPanel {
     }
 
     update(delta_time) {
-        const fpsVal = Math.floor(this.engine.actual_fps);
-        $('#fps-actual').text("Actual FPS: " + fpsVal);
-        $('#hud-live-fps').text(fpsVal + " FPS");
-        $('#reset-count').text("Auto reset count: " + this.engine.env.reset_count);
-        this.stats_panel.updateDetails();
-        if (this.hive_controls) this.hive_controls.syncBandUsage();
+        // The readouts run on every frame but a person reads them a few times a
+        // second, and each pass walks every extant species twice.
+        this.readout_ms = (this.readout_ms || 0) + (Number.isFinite(delta_time) ? delta_time : 250);
+        if (this.readout_ms >= 250) {
+            this.readout_ms = 0;
+            const fpsVal = Math.floor(this.engine.actual_fps);
+            $('#fps-actual').text("Actual FPS: " + fpsVal);
+            $('#hud-live-fps').text(fpsVal + " FPS");
+            $('#reset-count').text("Auto reset count: " + this.engine.env.reset_count);
+            this.stats_panel.updateDetails();
+            if (this.hive_controls) this.hive_controls.syncBandUsage();
+        }
         if (WorldConfig.headless)
             this.updateHeadlessIcon(delta_time);
 
