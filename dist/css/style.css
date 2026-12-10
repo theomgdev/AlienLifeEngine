@@ -85,7 +85,7 @@ html, body {
     position: relative;
     top: 0px;
     left: 0px;
-    display: inline-block;
+    display: block;
     image-rendering: pixelated;
     cursor: crosshair;
 }

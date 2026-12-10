@@ -23,10 +23,11 @@ const COMPACT_REMOVAL_THRESHOLD = 32;
 class WorldEnvironment extends Environment{
     constructor(cell_size) {
         super();
-        this.renderer = new Renderer('env-canvas', 'env', cell_size);
+        this.renderer = new Renderer('env-canvas', 'env', cell_size, true);
         this.controller = new EnvironmentController(this, this.renderer.canvas);
         this.num_rows = Math.ceil(this.renderer.height / cell_size);
         this.num_cols = Math.ceil(this.renderer.width / cell_size);
+        this.renderer.fillShape(this.num_rows * cell_size, this.num_cols * cell_size);
         this.grid_map = new GridMap(this.num_cols, this.num_rows, cell_size);
         // The renderer resolves packed square indices back to cells once per
         // frame. The grid object survives every resize, so this is set once.
@@ -399,6 +400,7 @@ class WorldEnvironment extends Environment{
     }
 
     resizeGridColRow(cell_size, cols, rows) {
+        this.controller.resetZoom(cell_size);
         this.renderer.cell_size = cell_size;
         this.renderer.fillShape(rows*cell_size, cols*cell_size);
         this.grid_map.resize(cols, rows, cell_size);
@@ -410,10 +412,12 @@ class WorldEnvironment extends Environment{
     }
 
     resizeFillWindow(cell_size) {
+        this.controller.resetZoom(cell_size);
         this.renderer.cell_size = cell_size;
         this.renderer.fillWindow('env');
         this.num_cols = Math.ceil(this.renderer.width / cell_size);
         this.num_rows = Math.ceil(this.renderer.height / cell_size);
+        this.renderer.fillShape(this.num_rows * cell_size, this.num_cols * cell_size);
         this.grid_map.resize(this.num_cols, this.num_rows, cell_size);
         if (this.collective_field)
             this.collective_field.resize(this.num_cols, this.num_rows, Hyperparams.collectiveTileSize,

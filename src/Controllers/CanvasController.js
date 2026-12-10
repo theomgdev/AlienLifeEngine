@@ -31,12 +31,7 @@ class CanvasController{
             evt.preventDefault();
             this.updateMouseLocation(evt.offsetX, evt.offsetY, evt.clientX, evt.clientY)
             this.mouseUp();
-            if (evt.button == 0) 
-                this.left_click = false;
-            if (evt.button == 1) 
-                this.middle_click = false;
-            if (evt.button == 2) 
-                this.right_click = false;
+            this.releaseButton(evt);
         }.bind(this));
 
         this.canvas.addEventListener('mousedown', function(evt) {
@@ -48,6 +43,7 @@ class CanvasController{
                 this.middle_click = true;
             if (evt.button == 2) 
                 this.right_click = true;
+            this.pressed_here = true;
             this.mouseDown();
         }.bind(this));
 
@@ -55,12 +51,23 @@ class CanvasController{
             evt.preventDefault();
         });
 
+        // Leaving keeps the buttons as they are: a drag that crosses a panel or
+        // the window edge carries on through the window listeners below, and
+        // mouseenter re-reads the buttons in case they were released out there.
         this.canvas.addEventListener('mouseleave', function(){
-            this.left_click   = false;
-            this.middle_click = false;
-            this.right_click  = false;
             this.env.renderer.clearAllHighlights(true);
         }.bind(this));
+
+        window.addEventListener('mousemove', evt => {
+            if (evt.target === this.canvas || !this.pressed_here) return;
+            this.view_x = evt.clientX;
+            this.view_y = evt.clientY;
+            this.dragOutside();
+        });
+
+        window.addEventListener('mouseup', evt => {
+            if (evt.target !== this.canvas) this.releaseButton(evt);
+        });
 
         this.canvas.addEventListener('mouseenter', function(evt) {
 
@@ -103,7 +110,8 @@ class CanvasController{
         this.mouse_c = colRow[0];
         this.mouse_r = colRow[1];
         this.cur_cell = this.env.grid_map.cellAt(this.mouse_c, this.mouse_r);
-        this.cur_org = this.cur_cell.owner;
+        // Null over the space around the world.
+        this.cur_org = this.cur_cell !== null ? this.cur_cell.owner : null;
 
         if (this.cur_org != prev_org || this.cur_cell != prev_cell) {
             this.env.renderer.clearAllHighlights(true);
@@ -115,6 +123,19 @@ class CanvasController{
             }
         }
     }
+
+    releaseButton(evt) {
+        if (evt.button == 0)
+            this.left_click = false;
+        if (evt.button == 1)
+            this.middle_click = false;
+        if (evt.button == 2)
+            this.right_click = false;
+        if (!evt.buttons) this.pressed_here = false;
+    }
+
+    /** The pointer moved off the canvas with a button still held from a press on it. */
+    dragOutside() {}
 
     mouseMove() {
         alert("mouse move must be overridden");

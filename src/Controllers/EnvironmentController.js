@@ -33,8 +33,13 @@ class EnvironmentController extends CanvasController{
             const renderer = this.env.renderer;
             const old_size = renderer.cell_size;
 
-            const sign = Math.sign(event.deltaY);
-            let scale = this.scale * Math.pow(zoom_speed, sign);
+            // One notch of a wheel is one step; a trackpad's stream of small
+            // deltas adds up to the same step instead of one step per event.
+            const px = event.deltaMode === 1 ? event.deltaY * 33
+                     : event.deltaMode === 2 ? event.deltaY * renderer.height
+                     : event.deltaY;
+            const steps = Math.max(-1, Math.min(1, px / 100));
+            let scale = this.scale * Math.pow(zoom_speed, steps);
             const MAX = 32;
             const MIN = Math.pow(2, -3);
             scale = Math.min(MAX, Math.max(MIN, scale));
@@ -48,17 +53,26 @@ class EnvironmentController extends CanvasController{
             this.scale = scale;
             if (new_size === old_size) return;
 
-            // The world point under the cursor, before the zoom.
-            const wx = (renderer.cam_x + this.mouse_x) / old_size;
-            const wy = (renderer.cam_y + this.mouse_y) / old_size;
+            // The world point under the cursor, before the zoom. Read off the
+            // wheel event itself: a wheel before any mousemove has no stored
+            // position, and NaN would poison the camera for good.
+            const mx = event.offsetX, my = event.offsetY;
+            const wx = (renderer.cam_x + mx) / old_size;
+            const wy = (renderer.cam_y + my) / old_size;
 
             this.env.setCellSize(new_size);
             // Put that same world point back under the cursor.
-            renderer.moveCameraTo(wx * new_size - this.mouse_x, wy * new_size - this.mouse_y);
+            renderer.moveCameraTo(wx * new_size - mx, wy * new_size - my);
 
             if (renderer.syncOverlayTransform)
                 renderer.syncOverlayTransform();
           }.bind(this);
+    }
+
+    /** A resized world's cell size is the new unzoomed size. */
+    resetZoom(cell_size) {
+        this.base_cell_size = cell_size;
+        this.scale = 1;
     }
 
     /**
@@ -197,6 +211,11 @@ class EnvironmentController extends CanvasController{
             //drag on middle click
             this.dragScreen();
         }
+    }
+
+    dragOutside() {
+        if (this.middle_click || (this.mode === Modes.Drag && (this.left_click || this.right_click)))
+            this.dragScreen();
     }
 
     dragScreen() {

@@ -111,18 +111,9 @@ class GridMap {
         return [Math.floor(this.cols/2), Math.floor(this.rows/2)]
     }
 
+    /** Unclamped: a point beside the world is off the grid, not on its edge. */
     xyToColRow(x, y) {
-        var c = Math.floor(x/this.cell_size);
-        var r = Math.floor(y/this.cell_size);
-        if (c >= this.cols)
-            c = this.cols-1;
-        else if (c < 0)
-            c = 0;
-        if (r >= this.rows)
-            r = this.rows-1;
-        else if (r < 0)
-            r = 0;
-        return [c, r];
+        return [Math.floor(x/this.cell_size), Math.floor(y/this.cell_size)];
     }
 
     serialize() {
