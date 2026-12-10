@@ -29,6 +29,7 @@ colonies or dies.
 | `useGlobalMutability` | false | Use one fixed rate for everyone instead of inherited rates |
 | `globalMutability` | 15 | That fixed rate, in percent |
 | `addProb` / `changeProb` / `removeProb` | 33 / 33 / 33 | Relative weights for growing, changing and losing a cell |
+| `cellSpawnWeights` | 1 each | Relative odds of mouth, producer, killer, armor and eye when a cell is grown or changed. Set by clicking a colour in the About tab's cell legend |
 | `rotationEnabled` | true | Bodies may rotate. Off: orientation is fixed for life and the turn actions always fail |
 
 With `useGlobalMutability` off — the default — every organism carries its own

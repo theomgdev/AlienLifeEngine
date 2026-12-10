@@ -7,6 +7,7 @@ const HiveControls = require("./HiveControls");
 const ChroniclePanel = require("./ChroniclePanel");
 const SpeciesLink = require("./SpeciesLink");
 const SpeciesHover = require("./SpeciesHover");
+const CellWeightControls = require("./CellWeightControls");
 
 class ControlPanel {
     constructor(engine) {
@@ -31,6 +32,7 @@ class ControlPanel {
         this.setHyperparamDefaults();
         this.hive_controls = new HiveControls(engine);
         this.chronicle_panel = new ChroniclePanel(engine);
+        this.cell_weights = new CellWeightControls();
         SpeciesLink.init(this);
         SpeciesHover.init();
         LoadController.control_panel = this;
@@ -439,6 +441,7 @@ class ControlPanel {
         $('#see-through-self').prop('checked', Hyperparams.seeThroughSelf);
         $('#kin-harm-immunity').prop('checked', Hyperparams.kinHarmImmunity);
         $('#global-mutation').val(Hyperparams.globalMutability);
+        if (this.cell_weights) this.cell_weights.refresh();
 
         if (!Hyperparams.useGlobalMutability) {
             $('.global-mutation-container').css('display', 'none');

@@ -49,6 +49,8 @@ The fork, and everything that made it a different engine.
 - Control labels name what a setting does to the world, not the variable behind
   it
 - Community panel carries lineage, project links and similar projects
+- Clicking a colour in the cell legend sets how often evolution grows that
+  cell type
 
 ### Defaults, tuned from play
 

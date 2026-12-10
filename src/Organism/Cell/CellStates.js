@@ -1,4 +1,5 @@
 const RNG = require("../../Utils/RNG");
+const Hyperparams = require("../../Hyperparameters");
 // A cell state is used to differentiate type and render the cell
 class CellState{
     constructor(name) {
@@ -104,8 +105,33 @@ const CellStates = {
     getRandomName: function() {
         return this.all[Math.floor(RNG.random() * this.all.length)].name;
     },
+    /** Spawn odds of a living type; a missing or invalid entry counts as 1. */
+    spawnWeight: function(state) {
+        const w = Hyperparams.cellSpawnWeights ? Hyperparams.cellSpawnWeights[state.name] : 1;
+        return w >= 0 ? +w : 1;
+    },
+    /**
+     * A living type drawn by Hyperparams.cellSpawnWeights.
+     *
+     * One RNG draw walked against running totals, so equal weights pick exactly
+     * what floor(r * n) picked and seeded worlds replay unchanged.
+     */
     getRandomLivingType: function() {
-        return this.living[Math.floor(RNG.random() * this.living.length)];
+        const living = this.living;
+        let total = 0;
+        for (let i = 0; i < living.length; i++) total += this.spawnWeight(living[i]);
+        const r = RNG.random();
+        if (!(total > 0)) return living[Math.floor(r * living.length)];
+        const x = r * total;
+        let acc = 0, last = living[0];
+        for (let i = 0; i < living.length; i++) {
+            const w = this.spawnWeight(living[i]);
+            if (w === 0) continue;
+            acc += w;
+            last = living[i];
+            if (x < acc) return last;
+        }
+        return last;
     }
 }
 
