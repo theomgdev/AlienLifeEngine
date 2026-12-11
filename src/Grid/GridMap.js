@@ -31,6 +31,11 @@ class GridMap {
         // what is actually occupied, which is what makes a 10000x10000 world
         // openable at all.
         this.cells = new Map();
+        // The body cell occupying each square that a living organism covers, and
+        // nothing else, so it stays the size of the living population however
+        // much of the world has been walked over. Organism squares are the only
+        // ones with an owner; everything else reads as unowned.
+        this.bodies = new Map();
     }
 
     /**
@@ -43,10 +48,7 @@ class GridMap {
         const idx = row * this.cols + col;
         let cell = this.cells.get(idx);
         if (cell === undefined) {
-            cell = new Cell(CellStates.by_id[this.state_ids[idx]],
-                col, row, col * this.cell_size, row * this.cell_size);
-            cell.grid = this;
-            cell.index = idx;
+            cell = new Cell(this, idx, col, row, col * this.cell_size, row * this.cell_size);
             this.cells.set(idx, cell);
         }
         return cell;
@@ -57,15 +59,9 @@ class GridMap {
         const n = this.cols * this.rows;
         for (let idx = 0; idx < n; idx++) {
             if (ignore_walls && this.state_ids[idx] === wall_id) continue;
-            const cell = this.cells.get(idx);
-            if (cell !== undefined) {
-                cell.setType(state);
-                cell.owner = null;
-                cell.cell_owner = null;
-            } else {
-                this.state_ids[idx] = state.id;
-            }
+            this.state_ids[idx] = state.id;
         }
+        this.bodies.clear();
     }
 
     cellAt(col, row) {
@@ -87,20 +83,26 @@ class GridMap {
         return this.state_ids[row * this.cols + col];
     }
 
+    /** The organism covering square `idx`, or null. */
+    ownerAtIndex(idx) {
+        const body = this.bodies.get(idx);
+        return body === undefined ? null : body.org;
+    }
+
     setCellType(col, row, state) {
         if (!this.isValidLoc(col, row)) {
             return;
         }
-        this.cellObjAt(col, row).setType(state);
+        this.state_ids[row * this.cols + col] = state.id;
     }
 
     setCellOwner(col, row, cell_owner) {
         if (!this.isValidLoc(col, row)) {
             return;
         }
-        const cell = this.cellObjAt(col, row);
-        cell.cell_owner = cell_owner;
-        cell.owner = cell_owner != null ? cell_owner.org : null;
+        const idx = row * this.cols + col;
+        if (cell_owner != null) this.bodies.set(idx, cell_owner);
+        else this.bodies.delete(idx);
     }
 
     isValidLoc(col, row){
