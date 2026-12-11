@@ -1,10 +1,19 @@
 'use strict';
 
 import Engine from './Engine';
+import Kernel from './Kernel/Kernel';
+import GpuGrid from './Rendering/GpuGrid';
 
 $('document').ready(function(){
-    var engine = new Engine();
-    engine.start(60);
+    Kernel.ready().then(() => {
+        var engine = new Engine();
+        engine.start(60);
+        // The world draws with WebGPU where there is one; until then, and
+        // without one, the 2D renderer draws it.
+        GpuGrid.create(engine.env.renderer).then((gpu) => {
+            if (gpu) engine.env.renderer.useGpu(gpu);
+        });
+    });
 });
 
 function mobileCheck() {

@@ -310,8 +310,7 @@ class Organism {
                 r1 = temp;
             }
             for (var i = r1; i != r2; i++) {
-                var cell = this.env.grid_map.cellAt(c1, i)
-                if (!this.isPassableCell(cell, parent)) {
+                if (!this.isPassable(c1, i, parent)) {
                     return false;
                 }
             }
@@ -324,8 +323,7 @@ class Organism {
                 c1 = temp;
             }
             for (var i = c1; i != c2; i++) {
-                var cell = this.env.grid_map.cellAt(i, r1);
-                if (!this.isPassableCell(cell, parent)) {
+                if (!this.isPassable(i, r1, parent)) {
                     return false;
                 }
             }
@@ -333,19 +331,29 @@ class Organism {
         }
     }
 
-    isPassableCell(cell, parent) {
-        return cell != null && (cell.state == CellStates.empty || cell.owner == this || cell.owner == parent || cell.state == CellStates.food);
+    isPassable(col, row, parent) {
+        const grid = this.env.grid_map;
+        const id = grid.stateIdAt(col, row);
+        if (id < 0) return false;
+        if (id === CellStates.empty.id || id === CellStates.food.id) return true;
+        const owner = grid.ownerAtIndex(row * grid.cols + col);
+        return owner == this || owner == parent;
     }
 
+    // Asked of the state mirror and the occupant map, not of cell objects: this
+    // runs for every move, turn and birth attempt.
     isClear(col, row, rotation = this.rotation) {
+        const grid = this.env.grid_map;
+        const empty_id = CellStates.empty.id;
+        const food_ok = !Hyperparams.foodBlocksReproduction;
+        const food_id = CellStates.food.id;
         for (var loccell of this.anatomy.cells) {
-            var cell = this.getRealCell(loccell, col, row, rotation);
-            if (cell == null) {
-                return false;
-            }
-            if (cell.owner == this || cell.state == CellStates.empty || (!Hyperparams.foodBlocksReproduction && cell.state == CellStates.food)) {
-                continue;
-            }
+            const c = col + loccell.rotatedCol(rotation);
+            const r = row + loccell.rotatedRow(rotation);
+            const id = grid.stateIdAt(c, r);
+            if (id < 0) return false;
+            if (id === empty_id || (food_ok && id === food_id)) continue;
+            if (grid.ownerAtIndex(r * grid.cols + c) === this) continue;
             return false;
         }
         return true;

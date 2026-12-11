@@ -39,6 +39,10 @@ function makeGridStub(cols, rows, extra = {}) {
     const grid_map = {
         cols, rows, cellAt: at,
         stateIdAt: (c, rr) => (inBounds(c, rr) ? cells[c][rr].state.id : -1),
+        ownerAtIndex: (idx) => cells[idx % cols][(idx / cols) | 0].owner,
+        // Index-keyed views, like GridMap's state mirror and occupant map.
+        state_ids: new Proxy({}, { get: (_, k) => cells[k % cols][(k / cols) | 0].state.id }),
+        bodies: { get: (idx) => cells[idx % cols][(idx / cols) | 0].cell_owner || undefined },
         ...extra,
     };
     const changeCell = (c, rr, s, o) => {
@@ -748,9 +752,9 @@ check('MAX_EYES leaves room for valence + proximity pairs',
     const foreign = { owner: null, state: CellStates.killer };
     const grid = {
         cols, rows, state_ids: ids,
-        // The grid materialises cell objects lazily into a Map keyed by index.
-        // A get() that answers for every index models "every square occupied".
-        cells: { get: () => foreign },
+        // Occupants live in a Map of body cells keyed by index. The killer here
+        // belongs to nobody, which the real map represents as no entry.
+        bodies: { get: () => undefined },
     };
     ids[20 * cols + 21] = CellStates.killer.id;
 
@@ -789,11 +793,12 @@ check('MAX_EYES leaves room for valence + proximity pairs',
         cells: [{ loc_col: 0, loc_row: 0 }, { loc_col: 1, loc_row: 0 }, { loc_col: -1, loc_row: 0 }],
         has_eyes: true, is_mover: true,
     };
-    const selfCell = { owner: line, state: CellStates.mouth };
+    const selfCell = { org: line, state: CellStates.mouth };
     const selfIds = new Uint8Array(cols * rows).fill(CellStates.empty.id);
     const selfGrid = {
         cols, rows, state_ids: selfIds,
-        cells: { get: () => selfCell },
+        // A get() that answers for every index models "every square ours".
+        bodies: { get: () => selfCell },
     };
     line.c = 20; line.r = 20; line.rotation = 0; line.health = 3; line.lifetime = 0;
     line.env = { grid_map: selfGrid };

@@ -1,6 +1,22 @@
 const Cell = require('../Organism/Cell/GridCell');
 const CellStates = require('../Organism/Cell/CellStates');
 
+// Squares up to which owners are kept in a flat array rather than a Map.
+// Every move rewrites an organism's squares, and as Map entries that churn
+// measured 107 -> 79 ms per tick on a 1000x1000 world with 6k organisms. The
+// array costs a pointer per square, 64-128 MB at this limit, so beyond it the
+// Map, which costs only what is occupied, keeps the largest worlds openable.
+const DENSE_BODIES_MAX = 1 << 24;
+
+/** The Map surface the grid uses, over a flat array. */
+class BodyIndex {
+    constructor(n) { this.a = new Array(n).fill(null); }
+    get(i) { const b = this.a[i]; return b === null ? undefined : b; }
+    set(i, b) { this.a[i] = b; }
+    delete(i) { this.a[i] = null; }
+    clear() { this.a.fill(null); }
+}
+
 class GridMap {
     constructor(cols, rows, cell_size) {
         this.resize(cols, rows, cell_size);
@@ -31,6 +47,10 @@ class GridMap {
         // what is actually occupied, which is what makes a 10000x10000 world
         // openable at all.
         this.cells = new Map();
+        // The body cell occupying each square that a living organism covers.
+        // Organism squares are the only ones with an owner; everything else
+        // reads as unowned. See BodyIndex for why it is dense on most worlds.
+        this.bodies = cols * rows <= DENSE_BODIES_MAX ? new BodyIndex(cols * rows) : new Map();
     }
 
     /**
@@ -43,10 +63,7 @@ class GridMap {
         const idx = row * this.cols + col;
         let cell = this.cells.get(idx);
         if (cell === undefined) {
-            cell = new Cell(CellStates.by_id[this.state_ids[idx]],
-                col, row, col * this.cell_size, row * this.cell_size);
-            cell.grid = this;
-            cell.index = idx;
+            cell = new Cell(this, idx, col, row, col * this.cell_size, row * this.cell_size);
             this.cells.set(idx, cell);
         }
         return cell;
@@ -57,15 +74,9 @@ class GridMap {
         const n = this.cols * this.rows;
         for (let idx = 0; idx < n; idx++) {
             if (ignore_walls && this.state_ids[idx] === wall_id) continue;
-            const cell = this.cells.get(idx);
-            if (cell !== undefined) {
-                cell.setType(state);
-                cell.owner = null;
-                cell.cell_owner = null;
-            } else {
-                this.state_ids[idx] = state.id;
-            }
+            this.state_ids[idx] = state.id;
         }
+        this.bodies.clear();
     }
 
     cellAt(col, row) {
@@ -87,20 +98,26 @@ class GridMap {
         return this.state_ids[row * this.cols + col];
     }
 
+    /** The organism covering square `idx`, or null. */
+    ownerAtIndex(idx) {
+        const body = this.bodies.get(idx);
+        return body === undefined ? null : body.org;
+    }
+
     setCellType(col, row, state) {
         if (!this.isValidLoc(col, row)) {
             return;
         }
-        this.cellObjAt(col, row).setType(state);
+        this.state_ids[row * this.cols + col] = state.id;
     }
 
     setCellOwner(col, row, cell_owner) {
         if (!this.isValidLoc(col, row)) {
             return;
         }
-        const cell = this.cellObjAt(col, row);
-        cell.cell_owner = cell_owner;
-        cell.owner = cell_owner != null ? cell_owner.org : null;
+        const idx = row * this.cols + col;
+        if (cell_owner != null) this.bodies.set(idx, cell_owner);
+        else this.bodies.delete(idx);
     }
 
     isValidLoc(col, row){

@@ -71,36 +71,34 @@ class EyeCell extends BodyCell{
         var grid = env.grid_map;
         var empty_id = CellStates.empty.id;
         var see_through_self = Hyperparams.seeThroughSelf;
-        // The square the ray is standing on when it stops, or null if it walked
+        // The square the ray is standing on when it stops, or -1 if it walked
         // off the grid. An eye whose sightline runs out of world reports nothing
         // rather than reporting the last open square, which SensoryVector reads
-        // as silence -- the same percept as before the mirror existed.
-        var last_cell = null;
+        // as silence.
+        var last_idx = -1;
         for (var i=0; i<Hyperparams.lookRange; i++){
             col+=addCol;
             row+=addRow;
-            // The ray walks the state mirror and only reaches for the cell object
-            // once something is actually in the way. A sightline is mostly open
-            // ground, so this is the difference between one typed-array read per
-            // step and a pointer chase per step.
+            // The ray walks the state mirror and only asks who owns a square once
+            // something is actually in the way. A sightline is mostly open ground.
             var id = grid.stateIdAt(col, row);
             if (id < 0) {
-                last_cell = null;
+                last_idx = -1;
                 break;
             }
+            var idx = row * grid.cols + col;
             if (id === empty_id) {
-                last_cell = grid.cellAt(col, row);
+                last_idx = idx;
                 continue;
             }
-            var cell = grid.cellAt(col, row);
-            if (cell.owner === this.org && see_through_self) {
-                last_cell = cell;
+            if (see_through_self && grid.ownerAtIndex(idx) === this.org) {
+                last_idx = idx;
                 continue;
             }
             var distance = Math.abs(start_col-col) + Math.abs(start_row-row);
-            return new Observation(cell, distance, direction);
+            return new Observation(idx, distance, direction);
         }
-        return new Observation(last_cell, Hyperparams.lookRange, direction);
+        return new Observation(last_idx, Hyperparams.lookRange, direction);
     }
 }
 

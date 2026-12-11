@@ -2,6 +2,9 @@ const CellStates = require("../CellStates");
 const BodyCell = require("./BodyCell");
 const Hyperparams = require("../../../Hyperparameters");
 
+// The neighbour under attack, refilled for each one rather than materialised.
+const target = { owner: null, state: null };
+
 class KillerCell extends BodyCell{
     constructor(org, loc_col, loc_row){
         super(CellStates.killer, org, loc_col, loc_row);
@@ -18,9 +21,12 @@ class KillerCell extends BodyCell{
         var empty_id = CellStates.empty.id, food_id = CellStates.food.id;
         var wall_id = CellStates.wall.id, armor_id = CellStates.armor.id;
         for (var loc of Hyperparams.killableNeighbors) {
-            var id = grid.stateIdAt(c + loc[0], r + loc[1]);
+            var nc = c + loc[0], nr = r + loc[1];
+            var id = grid.stateIdAt(nc, nr);
             if (id < 0 || id === empty_id || id === food_id || id === wall_id || id === armor_id) continue;
-            this.killNeighbor(grid.cellAt(c + loc[0], r + loc[1]));
+            target.owner = grid.ownerAtIndex(nr * grid.cols + nc);
+            target.state = CellStates.by_id[id];
+            this.killNeighbor(target);
         }
     }
 

@@ -89,11 +89,8 @@ for (let i = 0; i < CellStates.all.length; i++) {
 
 const EMPTY_ID = CellStates.empty.id;
 
-// Stand-in for an unmaterialised square: never owned by anyone.
-const EMPTY_CELL = { owner: null };
-
-// Stand-in for a grid carrying no cell map at all.
-const EMPTY_CELLS = new Map();
+// Stand-in for a grid carrying no occupant map at all.
+const NO_BODIES = new Map();
 
 // Body-relative side offsets per rotation, flattened as
 // [frontC, frontR, rightC, rightR, rearC, rearR, leftC, leftR].
@@ -111,6 +108,10 @@ const TOUCH_OFFSETS = [
 // keep sightlines clear and shape a better body geometry, but far weaker than a
 // killer so a self-occluded eye is a handicap rather than a death sentence.
 const SELF_OCCLUSION_VALENCE = -0.25;
+
+function isOwn(body, org) {
+    return body !== undefined && body.org === org;
+}
 
 const SensoryVector = {
     CHANNELS,
@@ -135,15 +136,17 @@ const SensoryVector = {
         const v = this._buf;
         v.fill(0);
 
+        const grid = org.env && org.env.grid_map;
+        const bodies = (grid && grid.bodies) || NO_BODIES;
         const range = Hyperparams.lookRange || 20;
         const n = Math.min(observations.length, MAX_EYES);
         for (let i = 0; i < n; i++) {
             const obs = observations[i];
-            if (!obs || !obs.cell) continue;
+            if (!obs || obs.index < 0) continue;
 
             const proximity = Math.max(0, 1 - obs.distance / range);
 
-            if (obs.cell.owner === org) {
+            if (isOwn(bodies.get(obs.index), org)) {
                 // Own body in the sightline. With seeThroughSelf on, the ray
                 // already skipped past it, so reaching here at all means the
                 // switch is off and this eye is genuinely occluded. Report that
@@ -157,8 +160,7 @@ const SensoryVector = {
                 continue;
             }
 
-            const name = obs.cell.state ? obs.cell.state.name : 'empty';
-            const valence = VALENCE[name] !== undefined ? VALENCE[name] : 0;
+            const valence = VALENCE_BY_ID[grid.state_ids[obs.index]];
 
             v[i] = valence;
             v[MAX_EYES + i] = proximity;
@@ -185,7 +187,6 @@ const SensoryVector = {
         // preference for the north-west keeps it when the world is resized, and
         // a saved brain stays meaningful in a world that is not the one it
         // evolved in.
-        const grid = org.env && org.env.grid_map;
         if (grid && grid.cols > 1 && grid.rows > 1) {
             v[11] = (org.c / (grid.cols - 1)) * 2 - 1;
             v[12] = (org.r / (grid.rows - 1)) * 2 - 1;
@@ -224,12 +225,11 @@ const SensoryVector = {
         const rotation = org.rotation;
         const cols = grid.cols, rows = grid.rows;
         const ids = grid.state_ids;
-        // The grid materialises cell objects lazily, so a square with no object
-        // has never been occupied and cannot be ours. Reading the sparse map
-        // directly keeps the empty case free of any dereference. A caller may
-        // supply a grid with no cell map at all (the invariant stubs do), in
-        // which case nothing is owned.
-        const cellObjs = grid.cells || EMPTY_CELLS;
+        // Only squares a living body covers are in the occupant map, so reading
+        // it directly keeps the empty case free of any dereference. A caller may
+        // supply a grid with no occupant map at all, in which case nothing is
+        // owned.
+        const bodies = grid.bodies || NO_BODIES;
         const empty_id = EMPTY_ID;
 
         // Body-relative side -> world offset, resolved once for this rotation.
@@ -258,7 +258,7 @@ const SensoryVector = {
             tc = bc + fc; tr = br + fr;
             if (tc >= 0 && tr >= 0 && tc < cols && tr < rows) {
                 id = ids[tr * cols + tc];
-                if (id === empty_id || (cellObjs.get(tr * cols + tc) || EMPTY_CELL).owner !== org) {
+                if (id === empty_id || !isOwn(bodies.get(tr * cols + tc), org)) {
                     s0 += VALENCE_BY_ID[id]; c0++;
                 }
             }
@@ -266,7 +266,7 @@ const SensoryVector = {
             tc = bc + rc; tr = br + rr;
             if (tc >= 0 && tr >= 0 && tc < cols && tr < rows) {
                 id = ids[tr * cols + tc];
-                if (id === empty_id || (cellObjs.get(tr * cols + tc) || EMPTY_CELL).owner !== org) {
+                if (id === empty_id || !isOwn(bodies.get(tr * cols + tc), org)) {
                     s1 += VALENCE_BY_ID[id]; c1++;
                 }
             }
@@ -274,7 +274,7 @@ const SensoryVector = {
             tc = bc + bc_; tr = br + br_;
             if (tc >= 0 && tr >= 0 && tc < cols && tr < rows) {
                 id = ids[tr * cols + tc];
-                if (id === empty_id || (cellObjs.get(tr * cols + tc) || EMPTY_CELL).owner !== org) {
+                if (id === empty_id || !isOwn(bodies.get(tr * cols + tc), org)) {
                     s2 += VALENCE_BY_ID[id]; c2++;
                 }
             }
@@ -282,7 +282,7 @@ const SensoryVector = {
             tc = bc + lc; tr = br + lr;
             if (tc >= 0 && tr >= 0 && tc < cols && tr < rows) {
                 id = ids[tr * cols + tc];
-                if (id === empty_id || (cellObjs.get(tr * cols + tc) || EMPTY_CELL).owner !== org) {
+                if (id === empty_id || !isOwn(bodies.get(tr * cols + tc), org)) {
                     s3 += VALENCE_BY_ID[id]; c3++;
                 }
             }

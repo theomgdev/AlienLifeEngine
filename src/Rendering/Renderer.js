@@ -29,6 +29,13 @@ class Renderer {
         this.grid_map = null;
         this.cells_to_highlight = new Set();
         this.highlighted_cells = new Set();
+        // With a GpuGrid the squares are drawn under this canvas, which then
+        // holds only highlights; hl_drawn says which squares carry one, so a
+        // square that changes can drop its stale highlight like a 2D repaint
+        // would, without a clearRect for every square that moved.
+        this.gpu = null;
+        this.gpu_dirty = false;
+        this.hl_drawn = new Set();
         if (viewport && typeof window !== 'undefined')
             window.addEventListener('resize', () => this.fitViewport());
     }
@@ -61,6 +68,39 @@ class Renderer {
      * The world is reached through the camera offset below rather than by making
      * the surface big enough to hold it.
      */
+    /** Hand square drawing to a GpuGrid. */
+    useGpu(gpu) {
+        this.gpu = gpu;
+        this.renderFullGrid(this.grid_map);
+    }
+
+    /** Back to 2D, e.g. when the GPU device is lost. */
+    dropGpu() {
+        if (!this.gpu) return;
+        this.gpu.canvas.remove();
+        this.gpu = null;
+        this.hl_drawn.clear();
+        if (this.grid_map) this.renderFullGrid(this.grid_map);
+    }
+
+    /**
+     * Ask for a GPU frame. Scheduled on the display rather than drawn by the
+     * caller, because the grid changes many times between two frames and a
+     * zoom while paused has no render tick to piggyback on.
+     */
+    _markGpu() {
+        this.gpu_dirty = true;
+        if (!this._raf) this._raf = requestAnimationFrame(() => { this._raf = 0; this.present(); });
+    }
+
+    /** Push this frame's squares to the GPU, if it draws them and they changed. */
+    present() {
+        if (this.gpu && this.gpu_dirty && this.grid_map) {
+            this.gpu_dirty = false;
+            this.gpu.draw(this.grid_map);
+        }
+    }
+
     fillShape(height, width) {
         const max_w = Math.floor(this.viewport ? this.view_width : Math.min(width, this.view_width || width));
         const max_h = Math.floor(this.viewport ? this.view_height : Math.min(height, this.view_height || height));
@@ -154,6 +194,12 @@ class Renderer {
      * all a state's render() needs.
      */
     renderFullGrid(grid_map) {
+        if (this.gpu) {
+            this.ctx.clearRect(0, 0, this.width, this.height);
+            this.hl_drawn.clear();
+            this._markGpu();
+            return;
+        }
         const cols = grid_map.cols, rows = grid_map.rows;
         const ids = grid_map.state_ids;
         const size = this.cell_size;
@@ -180,7 +226,7 @@ class Renderer {
         const stub = this._full_stub
             || (this._full_stub = { x: 0, y: 0, col: 0, row: 0, cell_owner: null, owner: null, state: null });
         const by_id = CellStates.by_id;
-        const objs = grid_map.cells;
+        const bodies = grid_map.bodies;
         for (let r = r0; r < r1; r++) {
             const rowOff = r * cols;
             stub.row = r;
@@ -191,11 +237,10 @@ class Renderer {
                 if (id === empty_id) continue;
                 stub.col = c;
                 stub.x = c * size - this.cam_x;
-                // Occupied squares have a materialised object; the eye's render
-                // reads cell_owner off it to pick a rotation.
-                const obj = objs.get(idx);
-                stub.cell_owner = obj ? obj.cell_owner : null;
-                stub.owner = obj ? obj.owner : null;
+                // The eye's render reads cell_owner to pick a rotation.
+                const body = bodies.get(idx);
+                stub.cell_owner = body === undefined ? null : body;
+                stub.owner = body === undefined ? null : body.org;
                 const state = by_id[id];
                 stub.state = state;
                 state.render(this.ctx, stub, size);
@@ -208,16 +253,40 @@ class Renderer {
             this.renderCell(cell);
         }
         this.cells_to_render.clear();
-        // Indices are resolved to cells only now, once per frame, and only for
-        // squares still inside the viewport.
+        // Indices are drawn from the grid's mirror and occupant map, once per
+        // frame and only for squares still inside the viewport, without ever
+        // materialising a cell object.
+        if (this.indices_to_render.size > 0 && this.gpu) {
+            this._markGpu();
+            if (this.hl_drawn.size > 0) {
+                const size = this.cell_size, stride = this.grid_map.cols;
+                for (const idx of this.indices_to_render) {
+                    if (!this.hl_drawn.delete(idx)) continue;
+                    const col = idx % stride, row = (idx - col) / stride;
+                    this.ctx.clearRect(col * size - this.cam_x, row * size - this.cam_y, size, size);
+                }
+            }
+            this.indices_to_render.clear();
+        }
         if (this.indices_to_render.size > 0) {
             const grid = this.grid_map;
-            const stride = grid === null ? 0 : grid.cols;
-            for (const idx of this.indices_to_render) {
-                const col = idx % stride, row = (idx - col) / stride;
-                if (!this.inViewColRow(col, row)) continue;
-                const cell = grid ? grid.cellAt(col, row) : null;
-                if (cell !== null) this.renderCell(cell);
+            if (grid !== null) {
+                const size = this.cell_size, stride = grid.cols;
+                const stub = this._draw_stub
+                    || (this._draw_stub = { x: 0, y: 0, col: 0, row: 0, cell_owner: null, owner: null, state: null });
+                for (const idx of this.indices_to_render) {
+                    const col = idx % stride, row = (idx - col) / stride;
+                    if (!this.inViewColRow(col, row)) continue;
+                    const body = grid.bodies.get(idx);
+                    stub.x = col * size - this.cam_x;
+                    stub.y = row * size - this.cam_y;
+                    stub.col = col;
+                    stub.row = row;
+                    stub.cell_owner = body === undefined ? null : body;
+                    stub.owner = body === undefined ? null : body.org;
+                    stub.state = CellStates.by_id[grid.state_ids[idx]];
+                    stub.state.render(this.ctx, stub, size);
+                }
             }
             this.indices_to_render.clear();
         }
@@ -374,6 +443,13 @@ class Renderer {
         // Cell x/y are world pixels; the viewport is a window onto them, so a
         // cell outside it is not drawn at all rather than drawn off-surface.
         if (!this.inView(cell.x, cell.y, size)) return;
+        if (this.gpu) {
+            // The square itself is the GPU's; only a highlight here is ours.
+            this.ctx.clearRect(cell.x - this.cam_x, cell.y - this.cam_y, size, size);
+            if (this.grid_map) this.hl_drawn.delete(cell.row * this.grid_map.cols + cell.col);
+            this._markGpu();
+            return;
+        }
         const stub = this._draw_stub
             || (this._draw_stub = { x: 0, y: 0, col: 0, row: 0, cell_owner: null, owner: null, state: null });
         stub.x = cell.x - this.cam_x;
@@ -445,6 +521,7 @@ class Renderer {
         this.ctx.fillRect(cell.x - this.cam_x, cell.y - this.cam_y, this.cell_size, this.cell_size);
         this.ctx.globalAlpha = 1;
         this.highlighted_cells.add(cell);
+        if (this.gpu && this.grid_map) this.hl_drawn.add(cell.row * this.grid_map.cols + cell.col);
     }
 
     clearAllHighlights(clear_to_highlight=false) {
@@ -485,3 +562,4 @@ function hslToRgb(h, s, l) {
 }
 
 module.exports = Renderer;
+module.exports.OUTSIDE_WORLD_COLOR = OUTSIDE_WORLD_COLOR;

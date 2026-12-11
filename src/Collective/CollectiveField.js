@@ -62,6 +62,9 @@
 // and each carries its own live-tile list, so commit() stays proportional to the
 // state that exists rather than to BANDS * tiles.
 
+const Kernel = require('../Kernel/Kernel');
+
+const GEOM_BYTES = 8 * 4;
 const BANDS = 21;        // -1.0, -0.9, ... 0.9, 1.0
 const BAND_MID = 10;     // where a zero tuning signal lands
 
@@ -122,6 +125,49 @@ function bandForHeld(v, current) {
     return drift > BAND_HALF + BAND_HYSTERESIS ? want : current;
 }
 
+// One band's storage, inside the kernel's memory so a brain step reads it in
+// place. The layout is kernel/src/lib.rs's: [liveCount, pad] then field,
+// accum, weight, inten, live, isLive. Views are re-derived when the memory
+// moves, which allocation anywhere in the kernel can cause.
+class Plane {
+    constructor(tiles, channels) {
+        this.tiles = tiles;
+        this.channels = channels;
+        this.bytes = Kernel.k.plane_bytes(tiles, channels);
+        this.ptr = Kernel.alloc(this.bytes);
+        this._of = null;
+    }
+
+    _views() {
+        const buf = Kernel.buffer();
+        if (this._of !== buf) {
+            const n = this.tiles * this.channels, t = this.tiles;
+            let o = this.ptr + 8;
+            const take = (Type, len) => { const v = new Type(buf, o, len); o += len * Type.BYTES_PER_ELEMENT; return v; };
+            this._head = new Int32Array(buf, this.ptr, 1);
+            this._field = take(Float32Array, n);
+            this._accum = take(Float32Array, n);
+            this._weight = take(Float32Array, t);
+            this._inten = take(Float32Array, t);
+            this._live = take(Int32Array, t);
+            this._isLive = take(Uint8Array, t);
+            this._of = buf;
+        }
+        return this;
+    }
+
+    get field() { return this._views()._field; }
+    get accum() { return this._views()._accum; }
+    get weight() { return this._views()._weight; }
+    get inten() { return this._views()._inten; }
+    get live() { return this._views()._live; }
+    get isLive() { return this._views()._isLive; }
+    get liveCount() { return this._views()._head[0]; }
+    set liveCount(v) { this._views()._head[0] = v; }
+
+    free() { Kernel.free(this.ptr, this.bytes); this.ptr = 0; }
+}
+
 class CollectiveField {
     /**
      * @param {number} cols        world grid columns
@@ -150,32 +196,31 @@ class CollectiveField {
         // One plane per band, null until something broadcasts there. Holding all 21
         // eagerly would be 21x the memory of the single field it replaces, on a
         // world that typically uses a handful; an unused band costs a null check.
-        this.planes = new Array(BANDS).fill(null);
+        this._dropPlanes();
 
         this._buildKernel();
+    }
+
+    /** Free every band's storage in the kernel. */
+    _dropPlanes() {
+        if (this.planes) for (const p of this.planes) if (p) p.free();
+        this.planes = new Array(BANDS).fill(null);
+    }
+
+    /** Give the field's kernel memory back; the field is unusable afterwards. */
+    dispose() {
+        this._dropPlanes();
+        Kernel.free(this.geom, GEOM_BYTES);
+        Kernel.free(this._kptr, this._kbytes);
+        Kernel.free(this._io, this._iobytes);
+        this.geom = this._kptr = this._io = 0;
     }
 
     /** The storage for one band, allocated on first write. */
     _plane(band) {
         let p = this.planes[band];
         if (p) return p;
-        const n = this.tiles * this.channels;
-        p = {
-            field: new Float32Array(n),            // current collective state
-            accum: new Float32Array(n),            // weighted contributions this tick
-            weight: new Float32Array(this.tiles),  // weight sum per tile this tick
-            // Mean absolute activity per tile, maintained by commit(). The overlay
-            // wants it for every tile every frame, and commit() already walks
-            // exactly these values, so keeping it there makes the read free.
-            inten: new Float32Array(this.tiles),
-            // Tiles that hold state or were written this tick. commit() walks this
-            // list instead of the whole grid: on a large world most tiles are empty
-            // and decaying an exact zero toward zero is work with no result. A tile
-            // enters on write() and leaves once it has faded to nothing.
-            live: new Int32Array(this.tiles),
-            isLive: new Uint8Array(this.tiles),
-            liveCount: 0,
-        };
+        p = new Plane(this.tiles, this.channels);
         this.planes[band] = p;
         return p;
     }
@@ -205,16 +250,32 @@ class CollectiveField {
                 dx.push(tx); dy.push(ty); w.push(weight);
             }
         }
-        this._kdx = Int32Array.from(dx);
-        this._kdy = Int32Array.from(dy);
-        this._kw = Float32Array.from(w);
         this._kn = w.length;
         this.kernel_tiles = w.length;
+
+        // The kernel reads the disc and the grid shape from a geometry block:
+        // [tile_cols, tile_rows, tile_size, channels, kn, kdx, kdy, kw].
+        if (!this.geom) this.geom = Kernel.alloc(GEOM_BYTES);
+        Kernel.free(this._kptr, this._kbytes);
+        Kernel.free(this._io, this._iobytes);
+        this._kbytes = Math.max(1, this._kn) * 12;
+        this._kptr = Kernel.alloc(this._kbytes);
+        this._iobytes = Math.max(1, this.channels) * 4;
+        this._io = Kernel.alloc(this._iobytes);
+        const n = this._kn, kp = this._kptr;
+        Kernel.i32(kp, n).set(dx);
+        Kernel.i32(kp + 4 * n, n).set(dy);
+        Kernel.f32(kp + 8 * n, n).set(w);
+        Kernel.i32(this.geom, 8).set([this.tile_cols, this.tile_rows, this.tile_size,
+            this.channels, n, kp, kp + 4 * n, kp + 8 * n]);
+        this._kw = Float32Array.from(w);
+        this._kdx = Int32Array.from(dx);
+        this._kdy = Int32Array.from(dy);
     }
 
     /** Drop every band's state. A dropped plane reallocates on its next write. */
     clear() {
-        this.planes = new Array(BANDS).fill(null);
+        this._dropPlanes();
     }
 
     tileIndex(col, row) {
@@ -240,26 +301,9 @@ class CollectiveField {
             for (let i = 0; i < channels; i++) out[i] = 0;
             return;
         }
-        const { tile_cols, tile_rows, _kdx, _kdy, _kw, _kn } = this;
-        const field = p.field;
-        const cx = (col / this.tile_size) | 0;
-        const cy = (row / this.tile_size) | 0;
-        for (let i = 0; i < channels; i++) out[i] = 0;
-        let wsum = 0;
-        for (let k = 0; k < _kn; k++) {
-            const tx = cx + _kdx[k];
-            if (tx < 0 || tx >= tile_cols) continue;
-            const ty = cy + _kdy[k];
-            if (ty < 0 || ty >= tile_rows) continue;
-            const wk = _kw[k];
-            const base = (ty * tile_cols + tx) * channels;
-            for (let i = 0; i < channels; i++) out[i] += field[base + i] * wk;
-            wsum += wk;
-        }
-        if (wsum > 0) {
-            const inv = 1 / wsum;
-            for (let i = 0; i < channels; i++) out[i] *= inv;
-        }
+        Kernel.k.field_read(this.geom, p.ptr, col, row, this._io);
+        const io = Kernel.f32(this._io, channels);
+        for (let i = 0; i < channels; i++) out[i] = io[i];
     }
 
     /**
@@ -271,22 +315,14 @@ class CollectiveField {
         const channels = this.channels;
         if (channels === 0) return;
         const p = this._plane(band);
-        const { tile_cols, tile_rows, _kdx, _kdy, _kw, _kn } = this;
-        const accum = p.accum, weight = p.weight;
-        const cx = (col / this.tile_size) | 0;
-        const cy = (row / this.tile_size) | 0;
-        for (let k = 0; k < _kn; k++) {
-            const tx = cx + _kdx[k];
-            if (tx < 0 || tx >= tile_cols) continue;
-            const ty = cy + _kdy[k];
-            if (ty < 0 || ty >= tile_rows) continue;
-            const wk = _kw[k];
-            const t = ty * tile_cols + tx;
-            const base = t * channels;
-            for (let i = 0; i < channels; i++) accum[base + i] += values[i] * wk;
-            weight[t] += wk;
-            this._touch(p, t);
-        }
+        Kernel.f32(this._io, channels).set(values.length > channels ? values.subarray(0, channels) : values);
+        Kernel.k.field_write(this.geom, p.ptr, col, row, this._io);
+    }
+
+    /** write() for values already in kernel memory at `ptr`, from a brain step. */
+    writeFromPtr(col, row, band, ptr) {
+        if (this.channels === 0) return;
+        Kernel.k.field_write(this.geom, this._plane(band).ptr, col, row, ptr);
     }
 
     /**
@@ -294,67 +330,15 @@ class CollectiveField {
      * after every thinking organism has run.
      */
     commit() {
-        const channels = this.channels;
-        const keep = this.leak;
-        const take = 1 - keep;
-        // A quiet region should fade fast: at leak=0.85 a tile nothing thinks in any
-        // more would hold a visible ghost for hundreds of ticks, which reads on
-        // screen as a culture outliving its thinkers. Decay harder when empty.
-        const emptyKeep = keep * keep * keep;
-        const invCh = channels > 0 ? 1 / channels : 0;
-
+        // A quiet region fades harder than an active one (keep cubed): at
+        // leak=0.85 a tile nothing thinks in any more would otherwise hold a
+        // visible ghost for hundreds of ticks. Tiles that decay to exact zero
+        // leave the live list, so the sweep costs what is alive, not the world.
+        const k = Kernel.k;
         for (let band = 0; band < BANDS; band++) {
             const p = this.planes[band];
             if (p === null || p.liveCount === 0) continue;
-            const field = p.field, accum = p.accum, weight = p.weight,
-                  inten = p.inten, live = p.live, isLive = p.isLive;
-            let write = 0;
-            for (let idx = 0; idx < p.liveCount; idx++) {
-                const t = live[idx];
-                const w = weight[t];
-                const base = t * channels;
-                let alive = false;
-                let mag = 0;
-                if (w <= 0) {
-                    for (let i = 0; i < channels; i++) {
-                        const v = field[base + i] * emptyKeep;
-                        if (v > -1e-4 && v < 1e-4) {
-                            field[base + i] = 0;
-                        } else {
-                            field[base + i] = v;
-                            // Read back rather than using `v`: the store rounds to
-                            // float32, and the cached intensity has to describe
-                            // what the field holds, not the double on the way in.
-                            const s = field[base + i];
-                            mag += s < 0 ? -s : s;
-                            alive = true;
-                        }
-                    }
-                } else {
-                    const invw = 1 / w;
-                    for (let i = 0; i < channels; i++) {
-                        const j = base + i;
-                        field[j] = keep * field[j] + take * (accum[j] * invw);
-                        const s = field[j];
-                        mag += s < 0 ? -s : s;
-                        // Cleared inline rather than with a per-tile fill(): the loop
-                        // is already here, and 40k short fill() calls cost several
-                        // times the whole sweep they were meant to tidy up.
-                        accum[j] = 0;
-                    }
-                    weight[t] = 0;
-                    alive = true;
-                }
-                inten[t] = mag * invCh;
-                // A tile that has decayed to exact zero holds nothing and contributes
-                // nothing, so it leaves the list until something writes to it again.
-                if (alive) {
-                    live[write++] = t;
-                } else {
-                    isLive[t] = 0;
-                }
-            }
-            p.liveCount = write;
+            k.field_commit(this.geom, p.ptr, this.leak);
         }
     }
 
@@ -516,7 +500,8 @@ class CollectiveField {
         this.tile_cols = raw.tile_cols;
         this.tile_rows = raw.tile_rows;
         this.tiles = this.tile_cols * this.tile_rows;
-        this.planes = new Array(BANDS).fill(null);
+        this._dropPlanes();
+        this._buildKernel();
 
         // A save carrying one flat field predates bands; its state belongs on the
         // middle band, which is also where a brain with a zero tuning row lands.
