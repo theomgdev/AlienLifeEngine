@@ -180,7 +180,7 @@ class NeuralBrain {
         let lim = 0;
         if (senses && sense_n > 0) {
             lim = senses.length < sense_n ? senses.length : sense_n;
-            const F32 = heap.F32, at = (scratch + 8) >> 2;
+            const F32 = heap.F32, at = (scratch + 8) >>> 2;
             for (let i = 0; i < lim; i++) F32[at + i] = senses[i];
         }
         const org = this.owner;
@@ -196,7 +196,7 @@ class NeuralBrain {
         }
         const bestIdx = (res & 255) - 1;
         // Read after the step: writeFromPtr may have grown the memory.
-        const best = bestIdx < 0 ? -Infinity : Kernel.heap().F64[scratch >> 3];
+        const best = bestIdx < 0 ? -Infinity : Kernel.heap().F64[scratch >>> 3];
         this.last_output = best;
         this.last_action = bestIdx;
 

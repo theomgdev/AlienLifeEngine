@@ -45,7 +45,9 @@ const Kernel = {
     buffer() { return buf_ !== null ? buf_ : this.k.memory.buffer; },
 
     alloc(bytes) {
-        const ptr = this.k.kernel_alloc(bytes);
+        // Pointers come back as signed i32; past 2 GB of kernel memory they
+        // would read as negative offsets.
+        const ptr = this.k.kernel_alloc(bytes) >>> 0;
         buf_ = exports_.memory.buffer;
         return ptr;
     },
@@ -53,7 +55,7 @@ const Kernel = {
 
     /**
      * Whole-memory views, for per-tick reads and writes that would otherwise
-     * allocate a view each: index with ptr >> 2 (F32) or ptr >> 3 (F64).
+     * allocate a view each: index with ptr >>> 2 (F32) or ptr >>> 3 (F64).
      */
     heap() {
         const buf = this.buffer();

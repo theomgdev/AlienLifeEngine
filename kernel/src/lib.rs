@@ -162,7 +162,8 @@ pub unsafe extern "C" fn field_commit(geom_ptr: *const i32, plane_ptr: *mut u8, 
     let count = *p.live_count as usize;
     // Each tile is folded on its own, so visiting order is free. Once the live
     // list covers a sizeable share of the plane, walking the flags in tile order
-    // is cheaper than chasing the list's touch order around memory.
+    // is cheaper than chasing the list's touch order around memory. The list
+    // itself keeps touch order either way: the field statistics sum over it.
     let dense = count * 8 >= tiles;
     let mut write = 0usize;
     let n = if dense { tiles } else { count };
@@ -202,11 +203,20 @@ pub unsafe extern "C" fn field_commit(geom_ptr: *const i32, plane_ptr: *mut u8, 
             alive = true;
         }
         p.inten[t] = (mag * inv_ch) as f32;
-        if alive {
+        if !alive {
+            p.is_live[t] = 0;
+        } else if !dense {
             p.live[write] = t as i32;
             write += 1;
-        } else {
-            p.is_live[t] = 0;
+        }
+    }
+    if dense {
+        for idx in 0..count {
+            let t = p.live[idx] as usize;
+            if p.is_live[t] != 0 {
+                p.live[write] = t as i32;
+                write += 1;
+            }
         }
     }
     *p.live_count = write as i32;
