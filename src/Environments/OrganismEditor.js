@@ -41,6 +41,7 @@ class OrganismEditor extends Environment{
         if (this.brain_arena && this.brain_arena.N === shape.N
             && this.brain_arena.shared_n === shape.shared_n) return false;
         this.brain_shape = shape;
+        if (this.brain_arena) this.brain_arena.dispose();
         this.brain_arena = new BrainArena(4, shape.N, shape.shared_n, shape.sense_n, shape.action_n);
         // Any brain on the bench holds a slot in the arena that just went away.
         if (this.organism && this.organism.brain) {

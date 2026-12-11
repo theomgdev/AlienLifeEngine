@@ -12,3 +12,4 @@ COPILOT.md
 .aider*
 .windsurfrules
 .github/copilot-instructions.md
+kernel/target/

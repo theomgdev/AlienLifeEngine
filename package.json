@@ -8,6 +8,7 @@
     "build": "webpack --mode=production",
     "build-dev": "webpack --mode=development",
     "build-watch": "webpack --watch --mode=development",
+    "build-kernel": "cargo build --release --target wasm32-unknown-unknown --manifest-path kernel/Cargo.toml && node kernel/embed.js",
     "start": "python -m http.server 8111 --directory dist"
   },
   "repository": {

@@ -63,6 +63,10 @@ class WorldEnvironment extends Environment{
         Hyperparams.collectiveTileSize = field.tile_size;
 
         this.brain_shape = shape;
+        // Both live in the kernel's memory, which nothing collects: the old
+        // ones are handed back here or a world that restarts all night leaks.
+        if (this.brain_arena) this.brain_arena.dispose();
+        if (this.collective_field) this.collective_field.dispose();
         this.brain_arena = new BrainArena(256, shape.N, shape.shared_n, shape.sense_n, shape.action_n);
         this.collective_field = new CollectiveField(
             this.num_cols, this.num_rows,

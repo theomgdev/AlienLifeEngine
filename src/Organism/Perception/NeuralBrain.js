@@ -44,6 +44,7 @@
 // Everything here is evolved. No gradients, no reward signal, no backprop.
 
 const Hyperparams = require('../../Hyperparameters');
+const Kernel = require('../../Kernel/Kernel');
 const { ACTIONS, brainSigmaFor } = require('./BrainShape');
 
 // What think() tells the organism it wants. Returned instead of a bare boolean
@@ -60,27 +61,10 @@ const INTENT_TURN_R  = 5;   // rotate the body one step right
 
 const RNG = require('../../Utils/RNG');
 const Directions = require('../Directions');
-const { bandForHeld, BAND_MID, BANDS } = require('../../Collective/CollectiveField');
+const { BAND_MID, BANDS } = require('../../Collective/CollectiveField');
 // BrainArena owns the inertia bounds because it owns the array they live in.
 // Acyclic: BrainArena requires only CollectiveField, never this file.
 const { INERTIA_DEFAULT, clampInertia } = require('./BrainArena');
-
-const EPS = 1e-8;
-
-// Scratch buffers shared by every brain — only one brain runs at a time, so these
-// never need to be per-instance. Keeps per-tick allocation at exactly zero.
-let _hFull = null;
-let _hNext = null;
-let _shared = null;
-let _scratchN = 0;
-
-function ensureScratch(N) {
-    if (_scratchN >= N && _hFull) return;
-    _hFull = new Float32Array(N);
-    _hNext = new Float32Array(N);
-    _shared = new Float32Array(N);
-    _scratchN = N;
-}
 
 class NeuralBrain {
     constructor(owner) {
@@ -176,99 +160,40 @@ class NeuralBrain {
      */
     think(senses) {
         const arena = this.arena;
-        if (!arena || this.slot < 0) return false;
+        // A disposed arena has no header; its memory may already belong to another.
+        if (!arena || this.slot < 0 || !arena.header) return false;
 
-        const N = arena.N;
-        const shared_n = arena.shared_n;
-        const private_n = arena.private_n;
+        // The step itself runs in the kernel (kernel/src/lib.rs), on the arena
+        // and the field where they sit. Per tick:
+        //   h  = [shared slice of my band's field | private state]
+        //   h' = tanh(RMSNorm(W h + Win s + b) * gain), private part kept
+        //   tune leaks toward tanh(Wtune h'); the band follows it with hysteresis
+        //   a  = Wout h', strongest row wins
+        // Retune happens before the broadcast, so the deposit lands on the band
+        // just chosen: a creature leaving a noisy channel does not shout into it
+        // one last time. Every value is rounded where the JS version rounded, so
+        // seeded worlds replay identically.
+        const k = Kernel.k;
+        const scratch = arena.scratch();
         const sense_n = arena.sense_n;
-        const action_n = arena.action_n;
-        ensureScratch(N);
-
-        const W = arena.W, Win = arena.Win, Wout = arena.Wout, Wtune = arena.Wtune;
-        const b = arena.b, hPriv = arena.hPriv;
-        const wOff = arena.wOffset(this.slot);
-        const inOff = arena.winOffset(this.slot);
-        const outOff = arena.woutOffset(this.slot);
-        const tuneOff = arena.wtuneOffset(this.slot);
-        const bOff = arena.bOffset(this.slot);
-        const pOff = arena.pOffset(this.slot);
-        const gain = arena.gain[this.slot];
-
+        let lim = 0;
+        if (senses && sense_n > 0) {
+            lim = senses.length < sense_n ? senses.length : sense_n;
+            Kernel.f32(scratch + 8, lim).set(lim === senses.length ? senses : senses.subarray(0, lim));
+        }
         const org = this.owner;
-
-        // --- assemble h = [shared | private] ---------------------------------
-        // Every channel of h is state. Senses no longer overwrite any of it, and
-        // actions are no longer read out of it: both go through their own weight
-        // matrices, so N is a pure memory budget.
-        //
-        // The shared half arrives from the band this brain was tuned to last tick,
-        // which is also the band it broadcast on, so a mind hears what it said and
-        // what anyone else on that channel said -- and nothing at all from the
-        // channels it is not listening to.
-        if (this.field) {
-            this.field.read(org.c, org.r, arena.band[this.slot], _shared);
-            for (let i = 0; i < shared_n; i++) _hFull[i] = _shared[i];
+        const field = this.field;
+        let res;
+        if (field) {
+            const p = field.planes[arena.band[this.slot]];
+            res = k.brain_step(arena.header, this.slot, scratch, lim, field.geom,
+                p ? p.ptr : 0, 1, org.c, org.r);
+            field.writeFromPtr(org.c, org.r, res >> 8, scratch + 8 + sense_n * 4);
         } else {
-            for (let i = 0; i < shared_n; i++) _hFull[i] = 0;
+            res = k.brain_step(arena.header, this.slot, scratch, lim, 0, 0, 0, 0, 0);
         }
-        for (let i = 0; i < private_n; i++) _hFull[shared_n + i] = hPriv[pOff + i];
-
-        // --- h' = tanh(RMSNorm(W h + Win s + b) * gain) -----------------------
-        let ms = 0;
-        for (let r = 0; r < N; r++) {
-            let sum = b[bOff + r];
-            const rowOff = wOff + r * N;
-            for (let c = 0; c < N; c++) sum += W[rowOff + c] * _hFull[c];
-            if (senses && sense_n > 0) {
-                const sRowOff = inOff + r * sense_n;
-                const lim = senses.length < sense_n ? senses.length : sense_n;
-                for (let c = 0; c < lim; c++) sum += Win[sRowOff + c] * senses[c];
-            }
-            _hNext[r] = sum;
-            ms += sum * sum;
-        }
-        const inv = gain / Math.sqrt(ms / N + EPS);
-        for (let r = 0; r < N; r++) _hNext[r] = Math.tanh(_hNext[r] * inv);
-
-        // --- write back -------------------------------------------------------
-        for (let i = 0; i < private_n; i++) hPriv[pOff + i] = _hNext[shared_n + i];
-        if (this.field) {
-            // Retune first, then broadcast: the band is a decision taken from this
-            // tick's state, so the deposit belongs on the newly chosen channel. A
-            // creature that has just decided to leave a noisy band should not shout
-            // into it one last time.
-            //
-            // The readout is leaked into a held signal rather than used directly.
-            // h' moves every tick, so the raw readout gave a band with a measured
-            // median life of ONE tick -- noise, not a channel, and nothing can
-            // coordinate on it. The leak is this lineage's own evolved inertia, so
-            // how stubbornly to hold a channel is itself under selection.
-            //
-            // Smoothing alone was still not enough: a signal parked on a band
-            // boundary dithers across it every tick however slowly it moves. The
-            // band therefore comes from bandForHeld, which keeps the current band
-            // until the signal has genuinely left it.
-            let tune = 0;
-            for (let c = 0; c < N; c++) tune += Wtune[tuneOff + c] * _hNext[c];
-            const k = arena.inertia[this.slot];
-            const held = k * arena.tune[this.slot] + (1 - k) * Math.tanh(tune);
-            arena.tune[this.slot] = held;
-            arena.band[this.slot] = bandForHeld(held, arena.band[this.slot]);
-            for (let i = 0; i < shared_n; i++) _shared[i] = _hNext[i];
-            this.field.write(org.c, org.r, arena.band[this.slot], _shared);
-        }
-
-        // --- action readout: a = Wout h' --------------------------------------
-        // The whole of h' feeds every action, so memory and perception both reach
-        // the decision. Channels: 0-3 headings, 4 hold, 5 halt, 6 reverse, 7-8 body turns.
-        let best = -Infinity, bestIdx = -1;
-        for (let a = 0; a < action_n; a++) {
-            let sum = 0;
-            const rowOff = outOff + a * N;
-            for (let c = 0; c < N; c++) sum += Wout[rowOff + c] * _hNext[c];
-            if (sum > best) { best = sum; bestIdx = a; }
-        }
+        const bestIdx = (res & 255) - 1;
+        const best = bestIdx < 0 ? -Infinity : Kernel.f64(scratch, 1)[0];
         this.last_output = best;
         this.last_action = bestIdx;
 

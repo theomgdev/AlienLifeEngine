@@ -54,6 +54,7 @@
 // Shared state is NOT stored here — it lives in CollectiveField.
 
 const { BAND_MID } = require('../../Collective/CollectiveField');
+const Kernel = require('../../Kernel/Kernel');
 
 // How slowly a brain's tuning signal follows its own readout, as a leak: 0 means
 // the band is the raw readout and flickers every tick (measured median run: 1
@@ -90,49 +91,92 @@ class BrainArena {
     }
 
     grow(capacity) {
-        const { N, private_n, sense_n, action_n } = this;
         const old = this.capacity;
         if (capacity <= old) return;
-
-        const W = new Float32Array(capacity * N * N);
-        const Win = new Float32Array(capacity * N * sense_n);
-        const Wout = new Float32Array(capacity * action_n * N);
-        const Wtune = new Float32Array(capacity * N);
-        const b = new Float32Array(capacity * N);
-        const hPriv = new Float32Array(capacity * private_n);
-        const gain = new Float32Array(capacity);
-        // Uint8 is enough for 21 bands and keeps the whole world's tuning in one
-        // cache line per 64 brains, which matters because the renderer and the
-        // stats sweep both walk it.
-        const band = new Uint8Array(capacity);
-        const tune = new Float32Array(capacity);
-        const inertia = new Float32Array(capacity);
-
-        if (old > 0) {
-            W.set(this.W);
-            Win.set(this.Win);
-            Wout.set(this.Wout);
-            Wtune.set(this.Wtune);
-            b.set(this.b);
-            hPriv.set(this.hPriv);
-            gain.set(this.gain);
-            band.set(this.band);
-            tune.set(this.tune);
-            inertia.set(this.inertia);
+        // The pool lives in the kernel's memory so a brain step reads it in
+        // place. Allocating can grow that memory, which kills every view onto
+        // it, so the copy reads the old blocks through fresh views afterwards.
+        const ptr = {};
+        for (const [name, Type, per] of this._layout()) {
+            ptr[name] = Kernel.alloc(capacity * per * Type.BYTES_PER_ELEMENT);
         }
-        this.W = W;
-        this.Win = Win;
-        this.Wout = Wout;
-        this.Wtune = Wtune;
-        this.b = b;
-        this.hPriv = hPriv;
-        this.gain = gain;
-        this.band = band;
-        this.tune = tune;
-        this.inertia = inertia;
+        if (old > 0) {
+            for (const [name, Type, per] of this._layout()) {
+                new Type(Kernel.buffer(), ptr[name], capacity * per).set(this[name]);
+                Kernel.free(this._ptr[name], old * per * Type.BYTES_PER_ELEMENT);
+            }
+        }
+        this._ptr = ptr;
+        this._views_of = null;
+        if (!this.header) this.header = Kernel.alloc(15 * 4);
+        Kernel.i32(this.header, 15).set([this.N, this.shared_n, this.private_n, this.sense_n,
+            this.action_n, ptr.W, ptr.Win, ptr.Wout, ptr.Wtune, ptr.b, ptr.hPriv,
+            ptr.gain, ptr.band, ptr.tune, ptr.inertia]);
 
         for (let i = capacity - 1; i >= old; i--) this.free.push(i);
         this.capacity = capacity;
+    }
+
+    /** [name, element type, elements per slot] for every pooled buffer. */
+    _layout() {
+        const { N, private_n, sense_n, action_n } = this;
+        // Uint8 is enough for 21 bands and keeps the whole world's tuning in one
+        // cache line per 64 brains, which matters because the renderer and the
+        // stats sweep both walk it.
+        return [
+            ['W', Float32Array, N * N], ['Win', Float32Array, N * sense_n],
+            ['Wout', Float32Array, action_n * N], ['Wtune', Float32Array, N],
+            ['b', Float32Array, N], ['hPriv', Float32Array, private_n],
+            ['gain', Float32Array, 1], ['band', Uint8Array, 1],
+            ['tune', Float32Array, 1], ['inertia', Float32Array, 1],
+        ];
+    }
+
+    /** Views onto the pool, re-derived whenever the kernel's memory has moved. */
+    _views() {
+        const buf = Kernel.buffer();
+        if (this._views_of !== buf) {
+            this._views_of = buf;
+            this._v = {};
+            for (const [name, Type, per] of this._layout()) {
+                this._v[name] = new Type(buf, this._ptr[name], this.capacity * per);
+            }
+        }
+        return this._v;
+    }
+
+    get W() { return this._views().W; }
+    get Win() { return this._views().Win; }
+    get Wout() { return this._views().Wout; }
+    get Wtune() { return this._views().Wtune; }
+    get b() { return this._views().b; }
+    get hPriv() { return this._views().hPriv; }
+    get gain() { return this._views().gain; }
+    get band() { return this._views().band; }
+    get tune() { return this._views().tune; }
+    get inertia() { return this._views().inertia; }
+
+    /**
+     * Brain-step scratch in kernel memory: [f64 best readout, f32 senses,
+     * f32 next state, f32 full state], laid out as kernel/src/lib.rs expects.
+     */
+    scratch() {
+        if (!this._scratch) this._scratch = Kernel.alloc(8 + 4 * (this.sense_n + 2 * this.N));
+        return this._scratch;
+    }
+
+    /** Hand the pool back to the kernel; the arena is unusable afterwards. */
+    dispose() {
+        for (const [name, Type, per] of this._layout())
+            Kernel.free(this._ptr[name], this.capacity * per * Type.BYTES_PER_ELEMENT);
+        Kernel.free(this.header, 15 * 4);
+        this.header = 0;
+        if (this._scratch) Kernel.free(this._scratch, 8 + 4 * (this.sense_n + 2 * this.N));
+        this._scratch = 0;
+        this._ptr = {};
+        this.capacity = 0;
+        this.free = [];
+        this._views_of = null;
     }
 
     alloc() {

@@ -1,10 +1,13 @@
 'use strict';
 
 import Engine from './Engine';
+import Kernel from './Kernel/Kernel';
 
 $('document').ready(function(){
-    var engine = new Engine();
-    engine.start(60);
+    Kernel.ready().then(() => {
+        var engine = new Engine();
+        engine.start(60);
+    });
 });
 
 function mobileCheck() {
