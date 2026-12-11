@@ -160,9 +160,19 @@ pub unsafe extern "C" fn field_commit(geom_ptr: *const i32, plane_ptr: *mut u8, 
     let empty_keep = keep * keep * keep;
     let inv_ch = if ch > 0 { 1.0 / ch as f64 } else { 0.0 };
     let count = *p.live_count as usize;
+    // Each tile is folded on its own, so visiting order is free. Once the live
+    // list covers a sizeable share of the plane, walking the flags in tile order
+    // is cheaper than chasing the list's touch order around memory.
+    let dense = count * 8 >= tiles;
     let mut write = 0usize;
-    for idx in 0..count {
-        let t = p.live[idx] as usize;
+    let n = if dense { tiles } else { count };
+    for idx in 0..n {
+        let t = if dense {
+            if p.is_live[idx] == 0 { continue; }
+            idx
+        } else {
+            p.live[idx] as usize
+        };
         let w = p.weight[t] as f64;
         let base = t * ch;
         let field = &mut p.field[base..base + ch];
