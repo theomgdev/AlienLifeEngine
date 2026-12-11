@@ -1,6 +1,22 @@
 const Cell = require('../Organism/Cell/GridCell');
 const CellStates = require('../Organism/Cell/CellStates');
 
+// Squares up to which owners are kept in a flat array rather than a Map.
+// Every move rewrites an organism's squares, and as Map entries that churn
+// measured 107 -> 79 ms per tick on a 1000x1000 world with 6k organisms. The
+// array costs a pointer per square, 64-128 MB at this limit, so beyond it the
+// Map, which costs only what is occupied, keeps the largest worlds openable.
+const DENSE_BODIES_MAX = 1 << 24;
+
+/** The Map surface the grid uses, over a flat array. */
+class BodyIndex {
+    constructor(n) { this.a = new Array(n).fill(null); }
+    get(i) { const b = this.a[i]; return b === null ? undefined : b; }
+    set(i, b) { this.a[i] = b; }
+    delete(i) { this.a[i] = null; }
+    clear() { this.a.fill(null); }
+}
+
 class GridMap {
     constructor(cols, rows, cell_size) {
         this.resize(cols, rows, cell_size);
@@ -31,11 +47,10 @@ class GridMap {
         // what is actually occupied, which is what makes a 10000x10000 world
         // openable at all.
         this.cells = new Map();
-        // The body cell occupying each square that a living organism covers, and
-        // nothing else, so it stays the size of the living population however
-        // much of the world has been walked over. Organism squares are the only
-        // ones with an owner; everything else reads as unowned.
-        this.bodies = new Map();
+        // The body cell occupying each square that a living organism covers.
+        // Organism squares are the only ones with an owner; everything else
+        // reads as unowned. See BodyIndex for why it is dense on most worlds.
+        this.bodies = cols * rows <= DENSE_BODIES_MAX ? new BodyIndex(cols * rows) : new Map();
     }
 
     /**
