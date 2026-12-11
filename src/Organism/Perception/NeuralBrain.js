@@ -176,10 +176,12 @@ class NeuralBrain {
         const k = Kernel.k;
         const scratch = arena.scratch();
         const sense_n = arena.sense_n;
+        const heap = Kernel.heap();
         let lim = 0;
         if (senses && sense_n > 0) {
             lim = senses.length < sense_n ? senses.length : sense_n;
-            Kernel.f32(scratch + 8, lim).set(lim === senses.length ? senses : senses.subarray(0, lim));
+            const F32 = heap.F32, at = (scratch + 8) >> 2;
+            for (let i = 0; i < lim; i++) F32[at + i] = senses[i];
         }
         const org = this.owner;
         const field = this.field;
@@ -193,7 +195,8 @@ class NeuralBrain {
             res = k.brain_step(arena.header, this.slot, scratch, lim, 0, 0, 0, 0, 0);
         }
         const bestIdx = (res & 255) - 1;
-        const best = bestIdx < 0 ? -Infinity : Kernel.f64(scratch, 1)[0];
+        // Read after the step: writeFromPtr may have grown the memory.
+        const best = bestIdx < 0 ? -Infinity : Kernel.heap().F64[scratch >> 3];
         this.last_output = best;
         this.last_action = bestIdx;
 

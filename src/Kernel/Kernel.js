@@ -10,6 +10,7 @@ let exports_ = null;
 // memory.buffer is a getter that costs a lookup per view check. Only an
 // allocation can grow the memory, so the buffer is re-read there.
 let buf_ = null;
+let heap_ = null;
 
 function wasmBytes() {
     if (typeof Buffer !== 'undefined') return Buffer.from(WASM_BASE64, 'base64');
@@ -49,6 +50,17 @@ const Kernel = {
         return ptr;
     },
     free(ptr, bytes) { if (ptr) this.k.kernel_free(ptr, bytes); },
+
+    /**
+     * Whole-memory views, for per-tick reads and writes that would otherwise
+     * allocate a view each: index with ptr >> 2 (F32) or ptr >> 3 (F64).
+     */
+    heap() {
+        const buf = this.buffer();
+        if (heap_ === null || heap_.buf !== buf)
+            heap_ = { buf, F32: new Float32Array(buf), F64: new Float64Array(buf) };
+        return heap_;
+    },
 
     f32(ptr, len) { return new Float32Array(this.buffer(), ptr, len); },
     f64(ptr, len) { return new Float64Array(this.buffer(), ptr, len); },
