@@ -7,6 +7,9 @@
 const WASM_BASE64 = require('./kernel_wasm');
 
 let exports_ = null;
+// memory.buffer is a getter that costs a lookup per view check. Only an
+// allocation can grow the memory, so the buffer is re-read there.
+let buf_ = null;
 
 function wasmBytes() {
     if (typeof Buffer !== 'undefined') return Buffer.from(WASM_BASE64, 'base64');
@@ -18,6 +21,7 @@ function wasmBytes() {
 
 function adopt(module) {
     exports_ = new WebAssembly.Instance(module, {}).exports;
+    buf_ = exports_.memory.buffer;
 }
 
 const Kernel = {
@@ -37,9 +41,13 @@ const Kernel = {
         return exports_;
     },
 
-    buffer() { return this.k.memory.buffer; },
+    buffer() { return buf_ !== null ? buf_ : this.k.memory.buffer; },
 
-    alloc(bytes) { return this.k.kernel_alloc(bytes); },
+    alloc(bytes) {
+        const ptr = this.k.kernel_alloc(bytes);
+        buf_ = exports_.memory.buffer;
+        return ptr;
+    },
     free(ptr, bytes) { if (ptr) this.k.kernel_free(ptr, bytes); },
 
     f32(ptr, len) { return new Float32Array(this.buffer(), ptr, len); },
