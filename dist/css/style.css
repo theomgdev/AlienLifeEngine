@@ -1,8 +1,12 @@
 /* ==========================================================================
-   Alien Life Engine — Modern Glassmorphic Cyber-Biological UI / UX
+   Alien Life Engine — Simulator controls and field guide
    Ultra-wide Desktop to Mobile Responsive System
    ========================================================================== */
 
+
+@font-face{font-family:Mona;src:url(../fonts/monasans-normal-latin.woff2);font-weight:200 900;font-display:swap}
+@font-face{font-family:Mona;src:url(../fonts/monasans-normal-latin-ext.woff2);font-weight:200 900;font-display:swap;unicode-range:U+100-24F}
+@font-face{font-family:JB;src:url(../fonts/jetbrainsmono-latin.woff2);font-display:swap}
 
 .tab-label-short { display: none; }
 .tab-label-full { display: inline; }
@@ -34,15 +38,15 @@
     --text-dim: #6b7280;
     
     --dock-bg: rgba(14, 19, 24, 0.88);
-    --hud-glass: rgba(14, 19, 24, 0.78);
+    --hud-paper: #f8f7f2;
     
     --radius-sm: 6px;
     --radius-md: 10px;
     --radius-lg: 16px;
     --radius-full: 9999px;
     
-    --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-    --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    --font-sans: Mona, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --font-mono: JB, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
 }
 
 /* Base Reset & Full-Screen Canvas */
@@ -117,35 +121,48 @@ html, body {
 }
 
 .hud-brand {
-    display: inline-flex;
+    position: relative;
+    display: flex;
     align-items: center;
-    gap: 8px;
-    background: var(--hud-glass);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-    border: 1px solid var(--card-border);
-    border-radius: var(--radius-full);
-    padding: 6px 14px;
-    box-shadow: 0 4px 16px rgba(0,0,0,0.3);
+    background: var(--hud-paper);
+    color: #191916;
+    padding: 7px 12px;
+    gap: 10px;
+    border-radius: 4px;
 }
 
-.hud-brand-symbol {
-    font-size: 16px;
-    filter: drop-shadow(0 0 6px rgba(255,255,255,0.4));
+.ck { display: flex; color: inherit; }
+.ck svg { width: 37px; }
+.field-guide summary {
+    cursor: pointer;
+    list-style: none;
+    font-size: 15px;
+    font-weight: 760;
+    letter-spacing: -.04em;
 }
 
-.wordmark {
-    font-size: 13px;
-    font-weight: 800;
-    letter-spacing: 0.12em;
-    color: #ffffff;
-    display: inline-flex;
+.field-guide summary::-webkit-details-marker { display: none; }
+.field-guide summary::after { content: ' +'; color: #ad370b; }
+.field-guide[open] summary::after { content: ' −'; }
+.field-sheet {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    width: min(335px, 93vw);
+    max-height: calc(100dvh - 150px);
+    overflow: auto;
+    padding: 22px;
+    background: var(--hud-paper);
+    font-size: 14px;
+    line-height: 1.5;
+    border-radius: 4px;
+    box-shadow: 0 7px 22px #0003;
 }
-
-.wordmark-accent {
-    color: var(--accent-life);
-    text-shadow: 0 0 8px var(--accent-life-glow);
-}
+.field-sheet small { font: 11px var(--font-mono); color: #ad370b; text-transform: uppercase; }
+.field-sheet h2 { font-size: 24px; letter-spacing: -.05em; }
+.field-sheet p { margin: 10px 0; }
+.field-sheet a { color: #ad370b; }
+@media (pointer: coarse) { .wheel-hint { display: none; } }
 
 .hud-telemetry {
     display: flex;
@@ -154,19 +171,11 @@ html, body {
 }
 
 .hud-pill {
-    background: var(--hud-glass);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-    border: 1px solid var(--card-border);
-    border-radius: var(--radius-full);
-    padding: 5px 11px;
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-size: 11px;
-    font-family: var(--font-mono);
-    color: var(--text-muted);
-    box-shadow: 0 4px 12px rgba(0,0,0,0.25);
+    font: 12px var(--font-mono);
+    padding: 5px 9px;
 }
 
 .hud-dot {
@@ -210,49 +219,31 @@ html, body {
 }
 
 .hud-btn {
-    background: var(--hud-glass);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-    border: 1px solid var(--card-border);
-    border-radius: var(--radius-full);
-    padding: 7px 14px;
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--text-secondary);
+    background: var(--hud-paper);
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 10px 14px;
+    font: 650 13px var(--font-sans);
+    color: #191916;
     display: inline-flex;
     align-items: center;
     gap: 7px;
     cursor: pointer;
-    transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-    box-shadow: 0 4px 12px rgba(0,0,0,0.25);
 }
-
-.hud-btn:hover {
-    background: rgba(255, 255, 255, 0.12);
-    border-color: rgba(255, 255, 255, 0.2);
-    color: #fff;
-    transform: translateY(-1px);
+.hud-btn.active { background: var(--accent-life); }
+.hud-btn-primary { background: #ff4a12; }
+.hud-btn:hover { border-color: #ff4a12; background: #ffe2d0; }
+.hud-btn.active:hover { border-color: #fff; background: var(--accent-life); }
+#top-hud :focus-visible { outline: 2px solid #ff905d; outline-offset: 2px; }
+@media (max-width: 960px) {
+    .hud-telemetry { position:absolute; top:100%; left:0; z-index:-1; pointer-events:none; }
+    .field-guide summary { font-size: 13px; }
+    .ck svg { width: 30px; }
 }
-
-.hud-btn.active {
-    background: rgba(21, 222, 89, 0.15);
-    border-color: var(--accent-life);
-    color: var(--accent-life);
-    box-shadow: 0 0 12px var(--accent-life-glow);
-}
-
-.hud-btn-primary {
-    background: linear-gradient(135deg, #15DE59 0%, #10b981 100%);
-    color: #06240d;
-    font-weight: 700;
-    border: none;
-    box-shadow: 0 4px 16px rgba(21, 222, 89, 0.35);
-}
-
-.hud-btn-primary:hover {
-    filter: brightness(1.08);
-    transform: translateY(-1px);
-    box-shadow: 0 6px 20px rgba(21, 222, 89, 0.45);
+@media (max-width: 370px) {
+    .hud-brand { gap: 5px; }
+    .ck svg { width: 23px; }
+    #top-hud .hud-btn { padding: 7px; }
 }
 
 /* ==========================================================================
@@ -1479,10 +1470,6 @@ input[type="checkbox"].ui-switch:checked::after {
 
     .hud-brand {
         padding: 4px 8px;
-    }
-
-    .wordmark {
-        font-size: 11px;
     }
 
     .hud-telemetry .hud-pill:nth-child(2) {

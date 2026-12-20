@@ -3,7 +3,8 @@
 	<head>
 		<meta charset="UTF-8">
 		<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-		<title>Alien Life Engine</title>
+		<title>Alien Life Engine · Artificial life simulator</title>
+		<meta name="description" content="Watch colonies grow, mutate and share a neural field in a browser simulation. Inspect individual organisms or edit the world in real time.">
 		<link rel="icon" href="./img/icon.png">
 		<link rel="stylesheet" href="./css/style.css">
 		<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
@@ -21,8 +22,32 @@
 		<header id="top-hud">
 			<div class="hud-left">
 				<div class="hud-brand">
-					<span class="hud-brand-symbol">🪐</span>
-					<span class="wordmark">ALIEN<span class="wordmark-accent">LIFE</span>ENGINE</span>
+					<a class="ck" target="_blank" rel="noopener noreferrer" title="Cahit Karahan · Portfolio" href="https://theomgdev.github.io/" aria-label="Cahit Karahan"><svg viewBox="0 0 76 42" width="46" height="28" aria-hidden="true"><path fill="currentColor" d="M32 10A18 18 0 1 0 32 32l-7-5a9.5 9.5 0 1 1 0-12zM31 3h9v13L52 3h11L47 20l16 19H51L40 25v14h-9z"/><circle cx="69" cy="34.5" r="4.8" fill="#ff4a12"/></svg></a>
+					<details class="field-guide">
+						<summary>Alien Life Engine</summary>
+						<div class="field-sheet">
+							<small>Artificial life / Field guide</small>
+							<h2>Follow a colony.</h2>
+							<svg aria-hidden="true" viewBox="0 0 290 77" width="100%">
+								<defs><g id="cell-cluster" stroke="#191916" stroke-width="1.5">
+									<path fill="#15de59" d="M0 0h12v12H0zM12 12h12v12H12z"/>
+									<path fill="#deb14d" d="M12 0h12v12H12z"/>
+								</g></defs>
+								<use href="#cell-cluster" x="13" y="26"/>
+								<use href="#cell-cluster" x="137" y="5"/>
+								<use href="#cell-cluster" x="137" y="46"/>
+								<use href="#cell-cluster" x="249" y="5"/>
+								<use href="#cell-cluster" x="249" y="46"/>
+								<path fill="#7230db" stroke="#191916" stroke-width="1.5" d="M249 58h12v12h-12z"/>
+								<path fill="none" stroke="#191916" d="M52 38h34l22-21h18m-40 21 22 20h18m50-41h60m-60 41h60" stroke-dasharray="3 3"/>
+							</svg>
+							<p>Start with the cluster of cells in the middle. Each colour is a different cell type. Watch traits change as generations pass.</p>
+							<p class="wheel-hint">Scroll over a colony to zoom in.</p>
+							<p><b>Feed</b> a cell by dropping food nearby. Switch to <b>Inspect</b> and pick an organism to see its anatomy.</p>
+							<p><b>Hive Mind</b> shows the field that nearby organisms use to share information.</p>
+							<a href="https://github.com/theomgdev/AlienLifeEngine" target="_blank" rel="noopener noreferrer">Source and research ↗</a>
+						</div>
+					</details>
 				</div>
 				<div class="hud-telemetry">
 					<div class="hud-pill" title="Living population">
@@ -44,15 +69,15 @@
 			<!-- Hive Mind Notification Toast (Centered at Top) -->
 
 			<div class="hud-right">
-				<button class="hud-btn hive-toggle" id="hive-toggle" title="Toggle Hive Mind collective field. Hotkey: V">
+				<button class="hud-btn hive-toggle" aria-label="Hive Mind" id="hive-toggle" title="Toggle Hive Mind collective field. Hotkey: V">
 					<i class="fa fa-share-alt"></i>
 					<span>Hive Mind</span>
 				</button>
-				<button class="hud-btn" id="community-creations-btn" title="Community worlds and organisms">
+				<button class="hud-btn" aria-label="Community" id="community-creations-btn" title="Community worlds and organisms">
 					<i class="fa fa-users"></i>
 					<span>Community</span>
 				</button>
-				<button class="hud-btn hud-btn-primary" id="open-studio-btn" title="Toggle Studio Dashboard. Hotkey: Q">
+				<button class="hud-btn hud-btn-primary" aria-label="Dashboard" id="open-studio-btn" title="Toggle Studio Dashboard. Hotkey: Q">
 					<i class="fa fa-sliders"></i>
 					<span>Dashboard</span>
 				</button>
@@ -634,5 +659,23 @@
 		<div id="maximize-hot-control" style="display: none;"></div>
 		<div class="hot-controls" style="display: none;"></div>
 		<p id="fps" style="display: none;">Target FPS: 60</p>
+		<script>
+			const guide = document.querySelector('.field-guide');
+			try {
+				if (matchMedia('(min-width: 960px)').matches && !localStorage.getItem('ale:guide-seen')) {
+					guide.open = true;
+					localStorage.setItem('ale:guide-seen', '1');
+				}
+			} catch {}
+			document.addEventListener('pointerdown', event => {
+				if (!guide.contains(event.target)) guide.open = false;
+			});
+			guide.addEventListener('keydown', event => {
+				if (event.key === 'Escape') {
+					guide.open = false;
+					guide.querySelector('summary').focus();
+				}
+			});
+		</script>
 	</body>
 </html>
