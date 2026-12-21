@@ -1,6 +1,6 @@
 # Alien Life Engine
 
-**[Open the simulator](https://theomgdev.github.io/AlienLifeEngine/)**
+**[Open the simulator](https://alienlife.cahitkarahan.com/)**
 
 [![CI](https://github.com/theomgdev/AlienLifeEngine/actions/workflows/ci.yml/badge.svg)](https://github.com/theomgdev/AlienLifeEngine/actions/workflows/ci.yml)
 [![Pages](https://github.com/theomgdev/AlienLifeEngine/actions/workflows/pages.yml/badge.svg)](https://github.com/theomgdev/AlienLifeEngine/actions/workflows/pages.yml)

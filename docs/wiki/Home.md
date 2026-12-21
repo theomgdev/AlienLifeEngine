@@ -3,7 +3,7 @@
 An evolution simulator where every organism that can see thinks with an evolved
 recurrent brain, and half of that mind is shared with whatever else is nearby.
 
-**[Open the simulator](https://theomgdev.github.io/AlienLifeEngine/)** ·
+**[Open the simulator](https://alienlife.cahitkarahan.com/)** ·
 [Source](https://github.com/theomgdev/AlienLifeEngine) ·
 [Discussions](https://github.com/theomgdev/AlienLifeEngine/discussions)
 
